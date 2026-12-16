@@ -2,6 +2,8 @@
 
 Base revision `dcb5252` on Windows x64. No runtime changes in this baseline.
 The [plan](README.md) distinguishes design goals from inherited behavior.
+See the [follow-up audit](parallelism.md) for scheduling limits and RNG modes,
+and [Phase 1 results](scaling.md) for the first multi-worker comparison.
 
 ## What exists
 
@@ -50,7 +52,9 @@ at representative densities before changing its ordering or data structures.
    missed 50 ms deadlines, ownership, inventory changes and event order.
 2. Compare separate processes with `HORIZON_PARALLEL_TICK=0`, `1` and `auto`.
    Use `verify` for supported correctness checks outside timed runs.
-   Pin `HORIZON_SERIAL_FRAME=1` for controlled client comparisons. Sweep
+   For a same-RNG serial reference, keep parallel mode on and cap workers at
+   one. Off versus on can change the random stream. Pin `HORIZON_SERIAL_FRAME=1`
+   for controlled client comparisons. Sweep
    `HORIZON_WORKER_THREADS` and `HORIZON_JOB_THREADS` independently from one
    up to available capacity. Record actual lanes and repeat with defaults.
 3. Replay cold exploration and warm traversal separately at fixed resolution,

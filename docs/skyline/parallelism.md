@@ -1,0 +1,96 @@
+# Entity and terrain audit
+
+Source base `923cee8`. This is a static trace of the runtime and benchmark
+paths. The [component measurements](scaling.md) are separate from live profiles.
+
+## Entities
+
+**First investigation — count how many turns actually run in parallel.** A
+high mob count alone says little. A dense factory with an observing mod can
+take a completely different path from scattered unmodified herds.
+
+1. [Islands::plan and islands_why](../../crates/horizon-client/src/game/creatures/mob_islands.rs)
+   require at least two lanes, 256 mobs and 256 ticking mobs. A native mod,
+   hooked build, seed replay, mod effect, certain between-turn doses or
+   unbounded reach can force ordered execution. Planning also has a work limit.
+2. The planner groups conservative reach boxes by 16-block columns. Perception,
+   village claims, explicit links and raids join groups across columns. A
+   component with **more than 75%** of ticking mobs rejects the parallel plan.
+   The heaviest remaining islands go first to the lightest group. Weight counts
+   ticking mobs, so unequal AI costs can still leave one long-running group.
+3. Up to eight lanes, capped by hardware, process sorted members. The server
+   runs one group. `run_threads` starts scoped OS threads for the others on each
+   grouped pass. This differs from reusable helpers used by
+   [parallel maps](../../crates/horizon-client/src/parallel.rs). A foreign read of
+   a later mob uses its frozen state. An earlier mob must publish before the
+   reader can continue. A pool that parks all workers waiting for unscheduled
+   predecessors can deadlock. Preserve progress and unwind guards in any trial.
+4. [Group turns](../../crates/horizon-client/src/game/creatures/mob_group.rs)
+   use per-turn level RNG derived from ID and game time with parallel mode on.
+   Villagers have a separate policy too. [OrderedDraws](../../crates/horizon-core/src/random/ordered.rs)
+   tracks progress even without shared draws. Do not attribute all waiting to
+   RNG. Compare forced-on with one worker against forced-on with more workers.
+   Compare off separately for gameplay effects. Verify mode repeats supported
+   grouped work on a serial copy and logs discrepancies. Inspect the logs.
+5. [Dropped items](../../crates/horizon-client/src/game/entities/ahead.rs)
+   precompute moves on copies with a 256-item threshold, then validate them
+   during ordered merges. Remote play, a listening round or any native mod
+   disables this path. [Boats](../../crates/horizon-client/src/game/entities/boats/mod.rs)
+   have their own ordered loop with rider authority and removal checks.
+
+**Moving assemblies.** [EntitySections](../../crates/horizon-client/src/game/modding/entity_sections.rs)
+observes committed position writes. With listeners, a move out and back produces
+two transitions, even inside one tick. Track section Y too. A single final
+position hash would miss both. Test simultaneous crossings at negative and
+positive boundaries, teleport, removal and nested callbacks. Compare ordered
+records of tick, entity, old section and new section, plus inventory and final
+ownership. First measure a no-mod control, inert native mod and listener on the
+same route. Keep callbacks ordered unless the API can prove independence.
+
+Capture `islands_plan`, `mob_islands.ticks` by verdict, `mob_islands.ticking`,
+`mob_islands.islands` and `mob_islands.largest_island` with profiling enabled.
+Some exits such as between-turn doses bypass verdict reporting. Gauges can
+retain an older value when planning exits early. Count total eligible loops
+independently. Compare separated groups with one dense group at equal population.
+
+## Streaming
+
+**First investigation — separate worker capacity from dependency stalls.**
+[Streaming](../../crates/horizon-client-render/src/streaming.rs) limits each
+streamer to the shared pool size. GenerationScan merges overlapping player
+rows, reuses a ranked plan and filters loaded, pending and failed coordinates.
+An out-of-range completion can still consume worker time before being dropped.
+
+| Stage | Admission in the inspected path | What to record |
+|---|---|---|
+| Load or generate | 3 × workers × scale | Disk hits, generated protos, stale results and oldest queued age |
+| Decorate | 2 × workers × scale | Ready centres, blocked predecessors, missing neighbors and time waiting |
+| Light | 4 × workers × scale | Neighbor readiness and completion bursts |
+| Mesh | 32 × workers less meshing and upload backlog | Completed bytes, backlog, time until visible and frame tails |
+
+Scale follows the rounded update gap in periods, clamped to 1–8. These are
+in-flight limits, not dedicated threads. Increasing scale after a long gap can
+admit more work. Measure whether that helps catch up or increases backlog.
+
+Decoration respects ranked dependencies and reserves a 3×3 neighborhood.
+Already finished neighbors can require snapshots. [Vanilla generation](../../crates/horizon-client/src/vanillagen.rs)
+prepares nine protos for the worker and handles saved biome cells. Retain the
+ordering across cancellation, reloads and boundaries. Use [job totals](../../crates/horizon-client-render/src/streaming/job_stats.rs)
+and [queue counts](../../crates/horizon-client-render/src/streaming/queue_census.rs)
+alongside timestamps. Summed worker durations cannot establish wall-clock delay.
+
+Run the same route cold, warm and with a reversal. Keep seed, settings and
+distance fixed. Compare terrain, biomes and structures at identical coordinates,
+including border columns. Reject shorter frames purchased by delaying visibility.
+
+## Existing seams and decision
+
+[Chunk storage](../../crates/horizon-chunk-store/src/lib.rs) accepts opaque
+records above a VFS. Encoding and compression are separate concerns. The
+[protocol adapter](../../crates/horizon-protocol/src/adapter.rs) already maps
+versions and connection states. Neither proves replaceability through a mod.
+Keep Bridge work separate from these measurements.
+
+Prioritize real plan eligibility and blocked decoration time before changing
+lane counts or queues. The machine lacks prepared resources, so these are
+testable hypotheses. No ranking of in-game bottlenecks is available yet.
