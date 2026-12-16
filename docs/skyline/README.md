@@ -5,7 +5,10 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
-**Status** — Phase 0 is underway. See the [audit and measurements](audit.md).
+**Status** — Phase 1 component measurements have started. The [initial audit](audit.md)
+and [entity and terrain audit](parallelism.md) cover the inherited paths.
+The [scaling probe](scaling.md) runs without local game data. Full-world profiling
+and ranking of end-to-end costs remain open before runtime changes.
 The [Horizon file map](../architecture.md) describes the inherited code.
 The designs below are proposals unless identified as decisions.
 
