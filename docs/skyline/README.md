@@ -1,0 +1,77 @@
+# Skyline
+
+Skyline is a performance fork of Horizon. The name acknowledges its origin.
+The first target is a smooth flight over a busy factory while new terrain loads
+and moving structures cross chunk boundaries. Test small machines as well as
+many-core hosts. Keep a working single-worker path.
+
+**Status** — Phase 0 is underway. See the [audit and measurements](audit.md).
+The [Horizon file map](../architecture.md) describes the inherited code.
+The designs below are proposals unless identified as decisions.
+
+## Decisions and limits
+
+| Area | Contract | Reject a change if… |
+|---|---|---|
+| Time | Keep 20 logical ticks per second at normal speed. Reduce work within the 50 ms interval. Decouple input, display and background work. | Simulation speed depends on hardware or frame rate. |
+| Technical play | Preserve event order where observable, including redstone, pistons, hoppers, fluids, collisions, spawn caps, random ticks and farm output. | A working contraption breaks, duplicates items unexpectedly or changes timing. |
+| Terrain | Match the reference version for a given seed and settings, including structures, decorations and chunk borders. | Worker count, traversal order or task cancellation changes generated content. |
+| Presentation | Keep the default appearance and controls familiar. Track input latency as well as frame times. | A speedup silently reduces quality, draw distance or simulated work. |
+| Implementation | Permit alternate algorithms, caches, data layouts, heuristics and encodings. Require repeatable observable outcomes for fixed inputs. | A race, stale cache or approximation leaks into gameplay. |
+
+Keep reference RNG draws and numeric behavior wherever they affect these outcomes.
+Byte equality of native files or internal state is outside the contract. Preserve
+byte checks at boundaries that require exact encodings. Keep existing parity
+fixtures. For a historical quirk, record a reproducer, affected builds, practical
+use in farms or machinery and migration impact before deciding case by case.
+Until decided, preserve the current behavior. Distance alone cannot justify
+skipping a loaded farm's simulation.
+
+## Proposed architecture
+
+1. **Schedule by dependencies.** Build on the existing background and tick pools.
+   Describe reads, writes, shared counters, RNG and callbacks for each phase.
+   A chunk is a spatial index. A task may cover several chunks or part of one.
+   Split dense independent work, batch small jobs and measure scheduling overhead.
+   Keep blocking I/O off latency-sensitive workers.
+2. **Preserve causality.** Compute independent results on immutable inputs.
+   Apply effects in logical order, invalidating and recomputing stale results.
+   Keep dependent chains ordered within the tick. A single end-of-tick merge
+   cannot handle a later operation that must observe an earlier write.
+   Assign one owner per moving entity during handoff. Test crossings, collisions,
+   unloads and cancellation for missed or duplicate updates.
+3. **Bound streaming work.** Track terrain dependencies across neighbors. Prioritize
+   visible and approaching chunks, age queued work to avoid starvation, bound
+   memory and discard obsolete results by generation. Budget mesh uploads against
+   measured frame slack. Track time to visible terrain so deferral cannot hide stalls.
+4. **Support demanding mods.** Explore local coordinates, spatial indices and
+   reusable meshes for moving assemblies. Transform bounds into world space for
+   contacts and join interacting groups when needed. Let mods declare access,
+   validate it through scoped APIs and retain ordered callbacks for opaque hooks.
+   Large airships are a stress scenario. Support for specific third-party mods
+   has not been established.
+5. **Separate interoperability.** Eventually default to versioned Skyline storage
+   and networking. Evaluate section-level reads, incremental writes, crash
+   recovery, compression, prioritized streams and deltas against existing paths.
+   Choose codecs and transport after measurement. Extend the mod API for storage,
+   registries, codecs, generation and session behavior where needed. Move existing
+   adapters incrementally into optional **Skyline Bridge** modules for server
+   connections and world import. Account for prediction, inventories and collision
+   rules. Import into a new destination, retain originals and report unsupported
+   data. Consider export and resource packs separately. Seed fidelity remains
+   a core requirement even without Bridge.
+
+## Roadmap and exit criteria
+
+| Phase | Deliverable | Evidence to advance |
+|---|---|---|
+| 0 · Audit | Map execution, rendering, mods, storage, licensing and current benchmarks. | Reproducible baseline, ranked measured costs and a selected first experiment. |
+| 1 · Measurement | Reuse existing capture and benchmark tools. Add missing workloads and regression checks. | Repeatable on one and many workers with variance and correctness checks. |
+| 2 · Streaming | Address measured generation, meshing, allocation and upload stalls. | Better tail frame times at equal quality and comparable terrain availability. |
+| 3 · Simulation | Extend independent tick phases and deterministic cross-boundary work. | Lower busy-world MSPT with matching outcomes and no material small-host regression. |
+| 4 · Mods | Prototype scoped access and moving assemblies. | Stress tests for interacting structures, opaque hooks and ownership transfer. |
+| 5 · Independence | Native formats, Bridge, separate launcher and branding. | Recovery, migration and interoperability tests, independent packaging and reviewed notices. |
+
+Keep changes small and independently revertible. Record tests, hardware,
+comparison revision and trade-offs with each optimization. Revisit priorities
+when the evidence changes. No target FPS or speedup is promised.

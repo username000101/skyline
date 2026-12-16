@@ -1,4 +1,20 @@
-# Horizon
+# Skyline
+
+Read [Skyline decisions and roadmap](docs/skyline/README.md) and the
+[performance audit](docs/skyline/audit.md) before changing runtime behavior.
+Skyline preserves observable play, technical contraptions and seeded world generation.
+Internal layouts, scheduling and native encodings may change. Keep 20 logical TPS.
+Compare serial and parallel outcomes, including cross-chunk interactions. Preserve
+existing parity tests and use a safe ordered path when dependencies are unknown.
+Record reproducible before/after measurements for performance claims. Test each
+change and commit completed units separately. Keep measurements tied to a revision.
+
+The Horizon issue, claim, posting, governance and release workflows below apply
+to upstream contributions. Track local fork work in the Skyline roadmap. Check
+the remote before publishing anything. Keep the isolation, asset, layering and
+test rules below for Skyline too.
+
+## Upstream Horizon
 
 Minecraft: Java Edition 26.3 in Rust (wgpu). Vanilla is the spec; internal perf changes stay vanilla-compatible ([CONTRIBUTING.md](CONTRIBUTING.md#when-it-doesnt-have-to-be-11)).
 Crates, file map, `Game` layout, and server-thread details: [docs/architecture.md](docs/architecture.md).

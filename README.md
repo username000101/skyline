@@ -1,3 +1,7 @@
+> **Skyline** is a performance fork of Horizon in early development.
+> Start with the [Skyline plan and audit](docs/skyline/README.md).
+> The downloads, services and release information below belong to upstream Horizon.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/title-dark.png">
