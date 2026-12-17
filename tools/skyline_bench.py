@@ -12,7 +12,12 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from . import lab
+else:
+    import lab
+
+ROOT = lab.ROOT
 EXAMPLES = {
     "scaling": ("horizon-core", "skyline_scaling"),
     "ticks": ("horizon-core", "level_ticks_bench"),
@@ -122,7 +127,7 @@ def collect(args):
     live = suite in ("mobs", "chunks")
     if live:
         require((resources / "facts.json").is_file() and (resources / "worldgen").is_dir(),
-                f"Missing prepared 26.3 resources at {resources}")
+                f"Missing prepared {lab.VERSION} resources at {resources}")
     require(args.runs > 0, "Runs must be positive")
     require(not args.output.exists(), f"Output exists: {args.output}")
     workers = args.workers or [n for n in (1, 2, 4, 8) if n <= (os.cpu_count() or 1)]
@@ -288,7 +293,7 @@ def main(argv=None):
     run.add_argument("output", type=Path)
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
-    run.add_argument("--resources", type=Path, default=ROOT / ".local/horizon-client/26.3")
+    run.add_argument("--resources", type=Path, default=lab.RESOURCES)
     summary = sub.add_parser("summary")
     summary.add_argument("input", type=Path)
     diff = sub.add_parser("compare", help="Positive deltas mean slower")
