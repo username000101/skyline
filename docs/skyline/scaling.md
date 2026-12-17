@@ -71,6 +71,6 @@ per lane count, including one. Check output before interpreting throughput.
   against observable reads. A matching snapshot alone cannot prove all gameplay
   properties. This benchmark bypasses the live streamer's scheduling and upload.
 
-The local checkout had no prepared 26.3 resources. Neither full benchmark was
-run for this report. Use the live route described in the audit before claiming
+The [follow-up series](baseline-e81326b.md) used prepared 26.3 resources.
+Use the live route described in the audit before claiming
 an improvement to frame time, chunk throughput or MSPT.

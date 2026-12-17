@@ -5,7 +5,8 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
-**Status** — Phase 1 component measurements have started. The [initial audit](audit.md)
+**Status** — Phase 1 has [resource-backed baselines for mobs and chunks](baseline-e81326b.md).
+The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
 The [scaling probe](scaling.md) and scheduled tick queue run without local game
