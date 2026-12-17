@@ -33,6 +33,24 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_contacts_need_stable_cross_chunk_stops_and_steps(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        for record in report["records"]:
+            raw = record["raw"]
+            raw["scene"] = "contacts"
+            for repeat in raw["repeats_detail"]:
+                repeat["contacts"] = {"cross_chunk_stops": 3800, "cross_chunk_steps": 48}
+        self.assertIn(("mob_contacts", 2), bench.analyze(report)[0])
+        with self.assertRaisesRegex(ValueError, "Workload"):
+            bench.compare(report, series("mobs", [mobs(100), mobs(100)]))
+        repeat["contacts"]["cross_chunk_steps"] = 0
+        with self.assertRaisesRegex(ValueError, "cross-chunk"):
+            bench.analyze(report)
+        repeat["contacts"]["cross_chunk_steps"] = 48
+        repeat["contacts"]["cross_chunk_stops"] -= 1
+        with self.assertRaisesRegex(ValueError, "cross-chunk"):
+            bench.analyze(report)
+
     def test_move_summary_uses_paired_stages_and_checks_box_counts(self):
         report = series("mobs", [mobs(10000), mobs(10000)])
         report["turn_profile"] = True

@@ -91,7 +91,7 @@ def isolated(root, workers):
     return env
 
 
-def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None):
+def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat"):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -106,11 +106,14 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None):
         if suite == "ticks":
             return json.loads(invoke("--json", "--repeats", "9"))
         if suite == "mobs":
+            extra = ["--scene", scene] if scene != "flat" else []
             invoke("--resources", resources, "--work-dir", root / "world",
                    "--seed", "1234", "--mobs", "1500", "--ticks", "80",
                    "--warmup", "20", "--spawning", "off", "--repeats", "5",
-                   "--json", root / "mobs.json")
-            return json.loads((root / "mobs.json").read_text(encoding="utf-8"))
+                   "--json", root / "mobs.json", *extra)
+            raw = json.loads((root / "mobs.json").read_text(encoding="utf-8"))
+            require(raw.get("scene", "flat") == scene, "Unexpected mob scene")
+            return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
         output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
                         "--threads", str(workers), "--warmup", "--no-map", "--json", *extra)
@@ -128,6 +131,7 @@ def collect(args):
     suite = args.suite
     require(not args.turn_profile or suite == "mobs", "Only mobs accepts --turn-profile")
     require(not args.descent or args.turn_profile, "--descent requires --turn-profile")
+    require(not args.scene or suite == "mobs", "Only mobs accepts --scene")
     resources = args.resources.resolve()
     live = suite in ("mobs", "chunks")
     if live:
@@ -162,7 +166,7 @@ def collect(args):
         offset = i % len(workers)
         for w in workers[offset:] + workers[:offset]:
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
-            raw = run_once(exe, suite, resources, w, descent=args.descent)
+            raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat")
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -218,7 +222,18 @@ def normalize(suite, raw, w):
                 and signature[0] and signature[1] > 0
                 and all((r["hash"], r["entities"]) == signature for r in repeats),
                 f"Mob state diverged at {w} workers")
-        return {("mob_tick", w): [r["total_ns_per_tick"] for r in repeats]}, signature
+        scene = raw.get("scene", "flat")
+        require(scene in ("flat", "contacts"), "Unknown mob scene")
+        name = "mob_tick"
+        if scene == "contacts":
+            name = "mob_contacts"
+            outcomes = [(r["contacts"]["cross_chunk_stops"], r["contacts"]["cross_chunk_steps"])
+                        for r in repeats]
+            require(all(type(stops) is int and 0 < stops <= 48 * raw["ticks_per_repeat"]
+                        and type(steps) is int and 0 < steps <= 48 for stops, steps in outcomes)
+                    and len(set(outcomes)) == 1, "Missing or inconsistent cross-chunk contacts")
+            signature += outcomes[0]
+        return {(name, w): [r["total_ns_per_tick"] for r in repeats]}, signature
     require(suite == "chunks" and len(raw) == 2, "Expected two chunk phases")
     for phase, count in (("proto", 256), ("decorate", 196)):
         record = next((r for r in raw if r["phase"] == phase), None)
@@ -387,6 +402,7 @@ def main(argv=None):
     run.add_argument("output", type=Path)
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
+    run.add_argument("--scene", choices=("flat", "contacts"), help="Mob fixture layout")
     run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
     run.add_argument("--descent", choices=("fast", "reference", "verify"),
                      help="Select the movement resolver in a turn profile")
@@ -425,6 +441,10 @@ def main(argv=None):
                     require(math.isfinite(args.fail_over) and args.fail_over >= 0, "Invalid threshold")
                     if max(deltas.values()) > args.fail_over:
                         return 1
+        if ("mob_contacts", 1) in pool:
+            counts = report["records"][0]["raw"]["repeats_detail"][0]["contacts"]
+            print(f"Cross-chunk stops per repeat {counts['cross_chunk_stops']}, "
+                  f"first-tick steps {counts['cross_chunk_steps']}")
         if isinstance(report, dict) and report.get("turn_profile") and args.action != "compare":
             show_turns(report)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError,
