@@ -3088,6 +3088,68 @@ mod tests {
     }
 
     #[test]
+    fn terrain_local_retains_other_sections_and_checks_both_sides_of_a_seam() {
+        use crate::mobs::seen_grid::{SeenGrid, TerrainMode};
+        use std::sync::Arc;
+        crate::mobs::world::with_test_world(&[], |w, types| {
+            let air = w.registry.default_state("minecraft:air").unwrap();
+            let stone = w.registry.default_state("minecraft:stone").unwrap();
+            let mut world = crate::world::World::new(air, 0);
+            for cx in [-1, 0] {
+                world
+                    .chunks
+                    .insert((cx, 0), Arc::new(crate::chunk::Chunk::empty(cx, 0)));
+            }
+            for x in -12..4 {
+                for z in 4..12 {
+                    world.set(x, 63, z, stone).unwrap();
+                }
+            }
+            let kind = Arc::new(types.types["minecraft:pig"].clone());
+            let rows = [-0.25, 1.5, -8.0].map(|x| {
+                Mob::new(1, kind.clone(), Vec3::new(x, 64.0, 8.0), 0.0).seen(None, w.items.unwrap())
+            });
+            let mut grid = SeenGrid::default();
+            let build = |g: &mut SeenGrid, world: &crate::world::World| {
+                g.prepare_terrain(&rows, &world.chunks, w.collision, TerrainMode::LocalVerify);
+                g.terrain_stats().0
+            };
+            let travel = |world: &crate::world::World, g: &SeenGrid, slot: usize| {
+                g.terrain.resolve(
+                    &world.chunks,
+                    rows[slot].bounds,
+                    Vec3::new(0.75, -0.125, 0.0),
+                )
+            };
+            assert_eq!(build(&mut grid, &world), 2);
+            world.set(0, 80, 8, stone).unwrap();
+            assert_eq!(
+                travel(&world, &grid, 0),
+                Some((Vec3::new(0.75, 0.0, 0.0), true))
+            );
+            assert_eq!(build(&mut grid, &world), 2);
+            world.set(0, 64, 8, stone).unwrap();
+            assert!(travel(&world, &grid, 0).is_none());
+            assert!(travel(&world, &grid, 2).is_some());
+            assert_eq!(build(&mut grid, &world), 3);
+            assert!(travel(&world, &grid, 0).is_none());
+            world.set(0, 64, 8, air).unwrap();
+            assert_eq!(build(&mut grid, &world), 4);
+            assert!(travel(&world, &grid, 0).is_some());
+            world.set(-1, 63, 8, air).unwrap();
+            assert!(travel(&world, &grid, 0).is_none());
+            assert_eq!(build(&mut grid, &world), 5);
+            assert!(travel(&world, &grid, 0).is_none());
+            world
+                .chunks
+                .insert((-1, 0), Arc::new(crate::chunk::Chunk::empty(-1, 0)));
+            assert!(travel(&world, &grid, 2).is_none());
+            assert_eq!(build(&mut grid, &world), 6);
+            assert!(travel(&world, &grid, 2).is_none());
+        });
+    }
+
+    #[test]
     fn resting_descent_requires_live_full_support_and_keeps_ground_flags() {
         let build = |world: &mut crate::world::World,
                      registry: &horizon_world::registry::BlockRegistry| {

@@ -1,19 +1,68 @@
 //! Benchmark-only walkable corridors. Workers certify the floor and body
 //! clearance. The ordered turn checks the actual sweep, including its halo.
 use super::{Aabb, Axis, Floor, FxHashMap, SeenGrid};
-use crate::{chunk_map::ChunkMap, mobs::Seen};
+use crate::{chunk::Section, chunk_map::ChunkMap, mobs::Seen};
 use horizon_core::geometry::Vec3;
 use horizon_world::block_collision::BlockCollisionRegistry;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
 type Key = (i32, i32, i32);
 type Mask = [u16; 16];
+
+// The six sampled layers span at most two sections. Weak handles prevent
+// address reuse and force Arc::make_mut to detach on a write without
+// retaining the block payload of an unloaded section.
+struct Dependencies {
+    min_y: i32,
+    lower: Weak<Section>,
+    upper: Weak<Section>,
+}
+
+impl Dependencies {
+    fn capture(chunks: &ChunkMap, (cx, y, cz): Key) -> Option<Self> {
+        let chunk = chunks.get_chunk(cx, cz)?;
+        let lower = chunk.section_index(y.checked_sub(2)?)?;
+        let upper = chunk.section_index(y.checked_add(3)?)?;
+        Some(Self {
+            min_y: chunk.min_y(),
+            lower: Arc::downgrade(&chunk.sections[lower]),
+            upper: Arc::downgrade(&chunk.sections[upper]),
+        })
+    }
+
+    fn current(&self, chunks: &ChunkMap, (cx, y, cz): Key) -> bool {
+        let Some(chunk) = chunks.get_chunk(cx, cz) else {
+            return false;
+        };
+        let same = |height, saved: &Weak<Section>| {
+            chunk
+                .section_index(height)
+                .is_some_and(|i| Arc::as_ptr(&chunk.sections[i]) == saved.as_ptr())
+        };
+        chunk.min_y() == self.min_y && same(y - 2, &self.lower) && same(y + 3, &self.upper)
+    }
+}
+
+#[derive(Default)]
+struct Entry {
+    mask: Mask,
+    deps: Option<Dependencies>,
+}
+
+impl Entry {
+    fn current(&self, chunks: &ChunkMap, key: Key) -> bool {
+        self.deps.as_ref().is_some_and(|d| d.current(chunks, key))
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TerrainMode {
     Cached,
     Verify,
+    Local,
+    LocalVerify,
     Rebuild,
     SerialRebuild,
 }
@@ -22,7 +71,8 @@ pub enum TerrainMode {
 pub(crate) struct Terrain {
     pub(crate) active: bool,
     cursor: (u64, u64),
-    masks: FxHashMap<Key, Mask>,
+    masks: FxHashMap<Key, Entry>,
+    local: bool,
     pending: Vec<Key>,
     results: Vec<Mask>,
     built: usize,
@@ -67,7 +117,8 @@ fn walkable(chunks: &ChunkMap, binding: &BlockCollisionRegistry<'_>, (cx, y, cz)
 
 impl SeenGrid {
     /// One benchmark fixture owns one fixed registry. Fixture reset drops
-    /// the cache. Any write, replacement or map swap invalidates all masks.
+    /// the cache. Local mode revalidates the two section identities after
+    /// any world touch, including a column replacement or a lost change log.
     pub fn prepare_terrain(
         &mut self,
         rows: &[Seen],
@@ -76,12 +127,20 @@ impl SeenGrid {
         mode: TerrainMode,
     ) {
         let plan = &mut self.terrain;
+        let local = matches!(mode, TerrainMode::Local | TerrainMode::LocalVerify);
         if matches!(mode, TerrainMode::Rebuild | TerrainMode::SerialRebuild)
-            || plan.cursor != chunks.touch_cursor()
+            || plan.local != local
             || plan.masks.len() > rows.len().max(256)
         {
             plan.masks.clear();
+        } else if plan.cursor != chunks.touch_cursor() {
+            if local {
+                plan.masks.retain(|&key, entry| entry.current(chunks, key));
+            } else {
+                plan.masks.clear();
+            }
         }
+        plan.local = local;
         plan.cursor = chunks.touch_cursor();
         plan.pending.clear();
         for row in rows {
@@ -95,7 +154,7 @@ impl SeenGrid {
                 feet.z.floor_i32() >> 4,
             );
             if let std::collections::hash_map::Entry::Vacant(slot) = plan.masks.entry(key) {
-                slot.insert([0; 16]);
+                slot.insert(Entry::default());
                 plan.pending.push(key);
             }
         }
@@ -111,11 +170,16 @@ impl SeenGrid {
                     .collect_into_vec(&mut plan.results);
             }
             for (&key, &mask) in plan.pending.iter().zip(&plan.results) {
-                plan.masks.insert(key, mask);
+                let deps = if local {
+                    Dependencies::capture(chunks, key)
+                } else {
+                    None
+                };
+                plan.masks.insert(key, Entry { mask, deps });
             }
             plan.built += plan.pending.len();
         }
-        plan.verify = mode == TerrainMode::Verify;
+        plan.verify = matches!(mode, TerrainMode::Verify | TerrainMode::LocalVerify);
         plan.active = true;
     }
 
@@ -136,8 +200,9 @@ impl Terrain {
     ) -> Option<(Vec3, bool)> {
         // A full floor clips Y first. No horizontal clipping means no step
         // retry. Tiny components have special rounding in collide_all.
+        let changed = self.cursor != chunks.touch_cursor();
         if !self.active
-            || self.cursor != chunks.touch_cursor()
+            || (changed && !self.local)
             || !(-0.5..=-1.0e-5).contains(&delta.y)
             || (delta.x == 0.0 && delta.z == 0.0)
             || ![delta.x, delta.z]
@@ -169,12 +234,17 @@ impl Terrain {
         let z1 = (hi.z + 1.0e-7).floor_i32() + 1;
         for cz in (z0 >> 4)..=(z1 >> 4) {
             for cx in (x0 >> 4)..=(x1 >> 4) {
-                let mask = self.masks.get(&(cx, feet as i32, cz))?;
+                let key = (cx, feet as i32, cz);
+                let entry = self.masks.get(&key)?;
+                // A previous turn can mutate the world after preparation.
+                if changed && !entry.current(chunks, key) {
+                    return None;
+                }
                 let start = (x0 - (cx << 4)).max(0);
                 let end = (x1 - (cx << 4)).min(15);
                 let required = (u16::MAX << start) & (u16::MAX >> (15 - end));
                 for z in z0.max(cz << 4)..=z1.min((cz << 4) + 15) {
-                    if mask[(z & 15) as usize] & required != required {
+                    if entry.mask[(z & 15) as usize] & required != required {
                         return None;
                     }
                 }

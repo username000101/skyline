@@ -369,6 +369,8 @@ fn reset_fixture(
     game.creatures.terrain_motion = match std::env::var("MOB_TICK_BENCH_TERRAIN").as_deref() {
         Ok("cached") => Some(TerrainMode::Cached),
         Ok("verify") => Some(TerrainMode::Verify),
+        Ok("local") => Some(TerrainMode::Local),
+        Ok("local-verify") => Some(TerrainMode::LocalVerify),
         Ok("rebuild") => Some(TerrainMode::Rebuild),
         Ok("serial") => Some(TerrainMode::SerialRebuild),
         Err(std::env::VarError::NotPresent) => None,
