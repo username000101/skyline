@@ -85,6 +85,14 @@ The optional `mob-turn-profile` feature includes the mob fixture. Each
 timer until it returns, including early exits. Use the plain build for
 regression numbers. Comparison requires matching instrumentation.
 
+Since [ba8a194](movement-ba8a194.md), six exclusive `Move*` stages
+split out `do_move`. The remaining `Travel` timer excludes them. The
+summary sums stages within each repeat before taking the median. It
+also totals the repeat-level `movement` counters by worker configuration.
+Only moves that reached scene resolution contribute to these counters.
+Original twelve-phase reports remain readable. Comparing profiles with
+different sets of timers is rejected.
+
 For chunks, the fixture uses seed 1234, center (0, 0), size 16 and warmup.
 Snapshot runs consume temporary disk space. Only hashes persist. A changed
 serialization can also change the hash. Inspect differences before attributing
