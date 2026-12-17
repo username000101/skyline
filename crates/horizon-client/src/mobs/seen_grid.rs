@@ -363,10 +363,10 @@ impl SeenGrid {
             for s in &slices[..num_slices] {
                 out.extend_from_slice(s);
             }
-            out.sort_unstable();
+            order_candidates(out, self.cell_of.len());
             return true;
         }
-        merge_slices(&slices[..num_slices], out);
+        merge_slices(&slices[..num_slices], out, self.cell_of.len());
         true
     }
 }
@@ -387,7 +387,31 @@ fn merge_2(s0: &[u32], s1: &[u32], out: &mut Vec<u32>) {
     out.extend_from_slice(&s1[j..]);
 }
 
-fn merge_slices(slices: &[&[u32]], out: &mut Vec<u32>) {
+/// Each slot belongs to exactly one column. For a broad query we can restore
+/// snapshot order by visiting set bits, with bounded scratch space per call.
+fn order_candidates(out: &mut [u32], slots: usize) {
+    const WORDS: usize = 64;
+    if slots > WORDS * 64 || out.len() < 64 {
+        out.sort_unstable();
+        return;
+    }
+    let mut bits = [0u64; WORDS];
+    for &slot in out.iter() {
+        bits[slot as usize / 64] |= 1u64 << (slot % 64);
+    }
+    let mut written = 0;
+    for (i, &word) in bits[..slots.div_ceil(64)].iter().enumerate() {
+        let mut rest = word;
+        while rest != 0 {
+            out[written] = i as u32 * 64 + rest.trailing_zeros();
+            written += 1;
+            rest &= rest - 1;
+        }
+    }
+    debug_assert_eq!(written, out.len());
+}
+
+fn merge_slices(slices: &[&[u32]], out: &mut Vec<u32>, slots: usize) {
     match slices.len() {
         0 => {}
         1 => out.extend_from_slice(slices[0]),
@@ -440,7 +464,7 @@ fn merge_slices(slices: &[&[u32]], out: &mut Vec<u32>) {
             for s in slices {
                 out.extend_from_slice(s);
             }
-            out.sort_unstable();
+            order_candidates(out, slots);
         }
     }
 }
@@ -527,6 +551,26 @@ mod tests {
             }
         }
         assert!(indexed > 1900, "the grid answered {indexed} of 2000");
+    }
+
+    #[test]
+    fn broad_queries_keep_snapshot_order_across_column_moves() {
+        let mut grid =
+            SeenGrid::new((0..1500).map(|i| boxed(((i * 13) % 25) as f64 * 8.0, 64.0, 0.0, 0.6)));
+        let outside = boxed(-64.0, 64.0, 0.0, 0.6);
+        for i in [0, 63, 64, 127, 1499] {
+            grid.update(i, outside);
+        }
+        grid.update(64, boxed(0.0, 64.0, 0.0, 0.6));
+        let mut out = Vec::new();
+        for cells in [8, 25] {
+            let area = boxed(0.0, 64.0, 0.0, f64::from(cells * 8) - 0.5);
+            assert!(grid.candidates(area, &mut out));
+            let expected: Vec<u32> = (0..1500)
+                .filter(|&i| i == 64 || (!matches!(i, 0 | 63 | 127 | 1499) && i * 13 % 25 < cells))
+                .collect();
+            assert_eq!(out, expected);
+        }
     }
 
     #[test]
