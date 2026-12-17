@@ -179,11 +179,15 @@ impl Game<'_> {
         let mut species_slots = std::mem::take(&mut self.creatures.tick_species_slots);
         // Only the initial immutable snapshot can be shared. Later turns
         // update the grid immediately, and callback rebuilds stay ordered.
-        let share = original_len >= 1024
+        // Keep this experiment on the bench. At 1,500 mobs the join costs
+        // more than it saves, and larger scenes have mixed whole-tick results.
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let share = false;
+        #[cfg(feature = "mob-tick-bench")]
+        let share = !self.creatures.serial_collision_grid
+            && original_len >= 1024
             && horizon_client::parallel::lanes() >= 4
             && mod_api::__private::mods().is_empty();
-        #[cfg(feature = "mob-tick-bench")]
-        let share = share && !self.creatures.serial_collision_grid;
         let _shared = horizon_client::spans::time("creature_collision_prepare", || {
             horizon_client::parallel::join_tick(
                 share,
