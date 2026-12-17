@@ -790,6 +790,23 @@ impl Mob {
                 && s.bounds.intersects(area)
                 && !self.passenger_of_same_vehicle(s.id, s.vehicle)
         };
+        // The turn loop updates grid corners after every move. Reject distant
+        // slots before touching the much larger Seen rows, in the same order.
+        // Small lists and sweeps outside the grid's budget stay linear.
+        if let Some(slots) = w.others_solid
+            && slots.len() >= 24
+            && let Some(grid) = w.others_grid
+            && let Some(columns) = grid.admission(area)
+        {
+            return slots
+                .iter()
+                .copied()
+                .filter(|&i| grid.in_columns(i, columns))
+                .map(|i| &w.others[i as usize])
+                .filter(blocks)
+                .map(|s| s.bounds)
+                .collect();
+        }
         match w.others_solid {
             Some(slots) => slots
                 .iter()
@@ -2876,6 +2893,48 @@ pub fn random_teleport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solid_sweeps_keep_slot_order_after_a_cross_chunk_move() {
+        use crate::mobs::seen_grid::SeenGrid;
+        crate::mobs::world::with_test_world(&[], |world, types| {
+            let pig = Mob::new(
+                100,
+                std::sync::Arc::new(types.types["minecraft:pig"].clone()),
+                Vec3::new(15.0, 64.0, 0.5),
+                0.0,
+            );
+            let shell = std::sync::Arc::new(types.types["minecraft:shulker"].clone());
+            let row = |id, x| {
+                Mob::new(id, shell.clone(), Vec3::new(x, 64.0, 0.5), 0.0)
+                    .seen(None, world.items.unwrap())
+            };
+            let slots: Vec<u32> = (0..48).collect();
+            let mut rows: Vec<_> = slots.iter().map(|&i| row(i + 1, -64.5)).collect();
+            rows[5] = row(6, 17.5);
+            rows[9] = row(10, 16.5);
+            let mut grid = SeenGrid::new(rows.iter().map(|s| s.bounds));
+            let sweep = |rows: &[crate::mobs::Seen], grid: &SeenGrid, distance| {
+                let view = MobWorld {
+                    others: rows,
+                    others_solid: Some(&slots),
+                    others_grid: Some(grid),
+                    ..world.clone()
+                };
+                pig.entity_collisions(&view, Vec3::new(distance, 0.0, 0.0))
+            };
+            assert_eq!(sweep(&rows, &grid, 3.0), [rows[5].bounds, rows[9].bounds]);
+            rows[5] = row(6, 600.5);
+            grid.update(5, rows[5].bounds);
+            rows[3] = row(4, 17.5);
+            grid.update(3, rows[3].bounds);
+            assert_eq!(sweep(&rows, &grid, 3.0), [rows[3].bounds, rows[9].bounds]);
+            assert_eq!(
+                sweep(&rows, &grid, 1000.0),
+                [rows[3].bounds, rows[5].bounds, rows[9].bounds]
+            );
+        });
+    }
 
     #[test]
     fn resting_descent_requires_live_full_support_and_keeps_ground_flags() {
