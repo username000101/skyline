@@ -32,10 +32,10 @@ fixture excludes live streaming, lighting queues, GPU uploads and frame timing.
 creature loop alone took about 86% of the fixture tick at one and eight workers.
 There was no measured speedup. The small difference at eight workers is
 comparable to the observed dispersion. The fixture concentrates mobs in a
-roughly 113 × 113 block area. Its report does not say how often the planner
-formed independent groups or fell back to serial execution.
+roughly 113 × 113 block area. A subsequent [build audit](parallelism.md)
+confirmed that this build does not use the retained island planner.
 
-**Next experiment.** Count [planner outcomes](parallelism.md) and actual
-groups per tick for the dense fixture and separated herds at equal population.
+**Next experiment.** Compare spatial queries in the active serial loop for
+the dense fixture and separated herds at equal population.
 Keep the same RNG mode, then compare ownership and crossing events before
 changing scheduling. Measure frame tails separately on a live exploration route.

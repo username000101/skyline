@@ -60,7 +60,7 @@ per lane count, including one. Check output before interpreting throughput.
   off. Keep `HORIZON_PARALLEL_TICK=1` and vary `HORIZON_WORKER_THREADS`.
   Check repeat determinism, entity counts and hashes. The digest sorts kind,
   position rounded to 0.001 blocks and health. It cannot detect all ordering
-  or callback errors. Check actual grouping in a separate capture. The fixture
+  or callback errors. The [active loop](parallelism.md) runs in order. The fixture
   documents repeat divergence for longer runs.
 - [chunkgen_bench](../../crates/horizon-world/examples/chunkgen_bench.rs)
   with `--seed 1234 --size 16 --center 0 0 --threads N --warmup --no-map --json`.

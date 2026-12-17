@@ -6,6 +6,8 @@ and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
 **Status** — Phase 1 has [resource-backed baselines for mobs and chunks](baseline-e81326b.md).
+The [first spatial query experiment](grid-b9aa4e0.md) improved broad queries
+in isolation. A repeatable whole-tick speedup remains open.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

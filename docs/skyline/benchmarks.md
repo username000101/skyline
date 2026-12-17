@@ -67,8 +67,8 @@ runs in fresh temporary directories with private homes, audio and launcher
 updates disabled. The timeout is 15 minutes per benchmark process.
 
 For mobs, parallel mode stays on even at one worker to keep the same RNG
-policy. Requested workers are an upper bound. [Grouping decisions](parallelism.md)
-can still serialize a tick. The fixed fixture has 1,500 initial mobs, spawning
+policy. Requested workers are an upper bound. The [active creature loop](parallelism.md)
+still visits mobs serially. The fixed fixture has 1,500 initial mobs, spawning
 off, seed 1234 and 20 warmup ticks. Its digest covers kind, rounded position
 and health. It cannot certify callback order or item ownership.
 

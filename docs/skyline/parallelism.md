@@ -5,9 +5,18 @@ paths. The [component measurements](scaling.md) are separate from live profiles.
 
 ## Entities
 
-**First investigation — count how many turns actually run in parallel.** A
-high mob count alone says little. A dense factory with an observing mod can
-take a completely different path from scattered unmodified herds.
+**Correction after tracing the benchmark build.** The active
+[creature tick](../../crates/horizon-client/src/game/mobs/creatures/mod.rs)
+calls [tick_borrowed_creatures](../../crates/horizon-client/src/game/mobs/creatures/borrowed_tick.rs).
+It walks a cursor in snapshot order, publishes each changed entry and updates
+the spatial index before later turns. It can pause for callbacks and rebuild
+views. Worker settings do not dispatch these turns to independent groups.
+
+The [client manifest](../../crates/horizon-client/Cargo.toml) marks
+`upstream-parallel-mobs` as source retention only, incompatible with typed
+residency. The benchmark enables `mob-tick-bench`. The island design in items
+1–4 below is reference material only. Its thresholds, counters and RNG scheme
+cannot explain the observed timings. Do not enable it as a shortcut.
 
 1. [Islands::plan and islands_why](../../crates/horizon-client/src/game/creatures/mob_islands.rs)
    require at least two lanes, 256 mobs and 256 ticking mobs. A native mod,
@@ -47,11 +56,8 @@ records of tick, entity, old section and new section, plus inventory and final
 ownership. First measure a no-mod control, inert native mod and listener on the
 same route. Keep callbacks ordered unless the API can prove independence.
 
-Capture `islands_plan`, `mob_islands.ticks` by verdict, `mob_islands.ticking`,
-`mob_islands.islands` and `mob_islands.largest_island` with profiling enabled.
-Some exits such as between-turn doses bypass verdict reporting. Gauges can
-retain an older value when planning exits early. Count total eligible loops
-independently. Compare separated groups with one dense group at equal population.
+Measure the active loop's preparation, spatial lookups and ordered publication
+separately. Compare separated groups with one dense group at equal population.
 
 ## Streaming
 
@@ -91,6 +97,5 @@ records above a VFS. Encoding and compression are separate concerns. The
 versions and connection states. Neither proves replaceability through a mod.
 Keep Bridge work separate from these measurements.
 
-Prioritize real plan eligibility and blocked decoration time before changing
-lane counts or queues. The machine lacks prepared resources, so these are
-testable hypotheses. No ranking of in-game bottlenecks is available yet.
+Prioritize the active loop and blocked decoration time before changing
+lane counts or queues. See the [resource-backed baseline](baseline-e81326b.md).
