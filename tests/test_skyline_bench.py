@@ -1,0 +1,129 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from tools import skyline_bench as bench
+
+
+def series(suite, records):
+    return {"format": 1, "suite": suite, "workers": [1, 2], "runs": 1,
+            "resources_sha256": "a" * 64, "host": {"cpu": "test"},
+            "records": [{"workers": w, "raw": r} for w, r in enumerate(records, 1)]}
+
+
+def mobs(base, state="abc"):
+    return {"benchmark": "mob_tick_bench", "seed": 1234, "mobs": 1500,
+            "ticks_per_repeat": 80, "warmup_ticks": 20, "spawning": False,
+            "deterministic": True, "repeat_hash": state, "repeat_entities": 1500,
+            "repeats": 5, "repeats_detail": [
+                {"entities": 1500, "hash": state, "total_ns_per_tick": base + i}
+                for i in (-2, -1, 0, 1, 1000)]}
+
+
+def chunks():
+    report = series("chunks", [
+        [{"phase": "proto", "chunks": 256, "threads": n, "wall_s": 2 / n},
+         {"phase": "decorate", "chunks": 196, "wall_s": 0.5 / n}]
+        for n in (1, 2)])
+    report["snapshots"] = [{"terrain": "1" * 64, "decorated": "2" * 64} for _ in range(2)]
+    return report
+
+
+class SkylineBenchTests(unittest.TestCase):
+    def test_archived_samples_reproduce_noise_timing(self):
+        data = json.loads((bench.ROOT / "docs/skyline/scaling.json").read_text())
+        pool, _ = bench.analyze(data)
+        self.assertEqual(len(pool["noise_tiles", 8]), 27)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bench.show(pool)
+        self.assertIn("3535.90000", out.getvalue())
+        self.assertIn("85.10000", out.getvalue())
+
+    def test_archived_ticks_ignore_derived_medians(self):
+        data = json.loads((bench.ROOT / "docs/skyline/level-ticks-dcb5252.json").read_text())
+        data["modes"][1]["full_tick_ns_per_step"]["median"] = 0
+        pool, _ = bench.analyze(data)
+        self.assertEqual(sorted(pool["full/10000", 1])[4], 2394275)
+
+    def test_missing_worker_fails(self):
+        report = chunks()
+        report["records"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete series"):
+            bench.analyze(report)
+
+    def test_chunk_phase_units_and_snapshot_mismatch(self):
+        report = chunks()
+        pool, _ = bench.analyze(report)
+        self.assertEqual(pool["decorate", 2], [250000000])
+        self.assertEqual(pool["proto", 1], [2000000000])
+        report["snapshots"][1]["decorated"] = "3" * 64
+        with self.assertRaisesRegex(ValueError, "decorated snapshot mismatch"):
+            bench.analyze(report)
+
+    def test_changed_mob_state_rejected_across_workers_and_versions(self):
+        with self.assertRaisesRegex(ValueError, "Inconsistent"):
+            bench.analyze(series("mobs", [mobs(100), mobs(50, "changed")]))
+        with self.assertRaisesRegex(ValueError, "result changed"):
+            bench.compare(series("mobs", [mobs(100), mobs(50)]),
+                          series("mobs", [mobs(90, "new"), mobs(40, "new")]))
+
+    def test_nonfinite_or_zero_time_is_invalid(self):
+        for value in (float("nan"), float("inf"), 0, -1):
+            report = chunks()
+            report["records"][0]["raw"][0]["wall_s"] = value
+            with self.assertRaisesRegex(ValueError, "Invalid timing"):
+                bench.analyze(report)
+
+    def test_resource_key_tracks_worldgen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "facts.json").write_text("{}")
+            (root / "worldgen").mkdir()
+            noise = root / "worldgen/noise.json"
+            noise.write_text("1")
+            key = bench.resource_key(root)
+            noise.write_text("2")
+            self.assertNotEqual(key, bench.resource_key(root))
+
+    def test_regression_exit_codes_and_host_guard(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            old, new = Path(tmp) / "old.json", Path(tmp) / "new.json"
+            old.write_text(json.dumps(series("mobs", [mobs(100), mobs(50)])))
+            report = series("mobs", [mobs(100), mobs(55)])
+            new.write_text(json.dumps(report))
+            args = ["compare", str(old), str(new), "--fail-over"]
+            self.assertEqual(bench.main(args + ["9"]), 1)
+            self.assertEqual(bench.main(args + ["10"]), 0)
+            report["host"]["cpu"] = "another"
+            new.write_text(json.dumps(report))
+            self.assertEqual(bench.main(args + ["20"]), 2)
+
+    def test_identical_snapshots_required_across_revisions(self):
+        candidate = chunks()
+        for pair in candidate["snapshots"]:
+            pair["terrain"] = "9" * 64
+        with self.assertRaisesRegex(ValueError, "result changed"):
+            bench.compare(chunks(), candidate)
+
+    def test_cross_resource_comparison_is_rejected(self):
+        candidate = chunks()
+        candidate["resources_sha256"] = "9" * 64
+        with self.assertRaisesRegex(ValueError, "Resource inputs differ"):
+            bench.compare(chunks(), candidate)
+
+    def test_isolation_prevents_seed_replay_and_directory_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = bench.isolated(root, 2)
+            homes = [Path(env[k]) for k in ("HORIZON_HOME", "HORIZON_LAUNCHER_HOME",
+                                             "XDG_DATA_HOME", "XDG_CONFIG_HOME")]
+            self.assertEqual(len(set(homes)), 4)
+            self.assertTrue(all(p.parent == root and p.is_dir() for p in homes))
+            self.assertNotIn("HORIZON_TEST_SEEDS", env)
+            self.assertEqual(env["HORIZON_WORKER_THREADS"], "2")
+            self.assertEqual(env["HORIZON_PARALLEL_TICK"], "1")

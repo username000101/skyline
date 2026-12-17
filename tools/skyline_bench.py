@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Run isolated Skyline benchmark series and compare compatible reports."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+from statistics import median
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = {
+    "scaling": ("horizon-core", "skyline_scaling"),
+    "ticks": ("horizon-core", "level_ticks_bench"),
+    "mobs": ("horizon-client", "mob_tick_bench"),
+    "chunks": ("horizon-world", "chunkgen_bench"),
+}
+PROBES = {"local_turns", "ordered_turns", "noise_tiles"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def command(*args, cwd=ROOT, env=None, timeout=None):
+    return subprocess.run(args, cwd=cwd, env=env, text=True, encoding="utf-8",
+                          stdout=subprocess.PIPE, check=True, timeout=timeout).stdout.strip()
+
+
+def build(suite):
+    package, example = EXAMPLES[suite]
+    flags = ["--features", "mob-tick-bench"] if suite == "mobs" else []
+    output = command("cargo", "build", "--release", "--locked", "-p", package,
+                     "--example", example, "--message-format=json-render-diagnostics", *flags)
+    for line in output.splitlines():
+        obj = json.loads(line)
+        if (obj["reason"] == "compiler-artifact" and obj["target"]["name"] == example
+                and obj.get("executable")):
+            return Path(obj["executable"]).resolve(strict=True)
+    raise ValueError(f"Cargo did not report an executable for {example}")
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
+def resource_key(resources):
+    # Include the relative name so renaming a definition changes the key too.
+    result = hashlib.sha256()
+    files = sorted(p for p in (resources / "worldgen").rglob("*") if p.is_file())
+    require(files, "Empty worldgen data")
+    for path in [resources / "facts.json", *files]:
+        result.update(path.relative_to(resources).as_posix().encode())
+        result.update(b"\0")
+        result.update(digest(path).encode())
+    return result.hexdigest()
+
+
+def valid_workers(suite, workers):
+    return (workers and all(type(n) is int for n in workers)
+            and workers == sorted(set(workers)) and workers[0] == 1
+            and (suite != "mobs" or workers[-1] <= 8))
+
+
+def isolated(root, workers):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("HORIZON_", "MOB_TICK_BENCH_"))}
+    for name in ("HORIZON_HOME", "HORIZON_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        folder = root / name
+        folder.mkdir()
+        env[name] = str(folder)
+    env.update(HORIZON_NO_AUDIO="1", HORIZON_LAUNCHER_NO_SELF_UPDATE="1")
+    if workers:
+        env.update(HORIZON_PARALLEL_TICK="1", HORIZON_WORKER_THREADS=str(workers),
+                   HORIZON_SERIAL_FRAME="1")
+    return env
+
+
+def run_once(exe, suite, resources, workers, snapshot=False):
+    with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
+        root = Path(tmp)
+        env = isolated(root, workers if suite == "mobs" else None)
+
+        def invoke(*args):
+            return command(exe, *args, cwd=root, env=env, timeout=900)
+
+        if suite == "scaling":
+            return json.loads(invoke())
+        if suite == "ticks":
+            return json.loads(invoke("--json", "--repeats", "9"))
+        if suite == "mobs":
+            invoke("--resources", resources, "--work-dir", root / "world",
+                   "--seed", "1234", "--mobs", "1500", "--ticks", "80",
+                   "--warmup", "20", "--spawning", "off", "--repeats", "5",
+                   "--json", root / "mobs.json")
+            return json.loads((root / "mobs.json").read_text(encoding="utf-8"))
+        extra = ["--snapshot", root / "check"] if snapshot else []
+        output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
+                        "--threads", str(workers), "--warmup", "--no-map", "--json", *extra)
+        if snapshot:
+            checks = {}
+            for phase in ("terrain", "decorated"):
+                path = root / f"check-{phase}.bin"
+                require(path.stat().st_size > 0, f"Empty {phase} snapshot")
+                checks[phase] = digest(path)
+            return checks
+        return [json.loads(line[6:]) for line in output.splitlines() if line.startswith("BENCH ")]
+
+
+def collect(args):
+    suite = args.suite
+    resources = args.resources.resolve()
+    live = suite in ("mobs", "chunks")
+    if live:
+        require((resources / "facts.json").is_file() and (resources / "worldgen").is_dir(),
+                f"Missing prepared 26.3 resources at {resources}")
+    require(args.runs > 0, "Runs must be positive")
+    require(not args.output.exists(), f"Output exists: {args.output}")
+    workers = args.workers or [n for n in (1, 2, 4, 8) if n <= (os.cpu_count() or 1)]
+    if not live:
+        require(not args.workers, "Only mobs and chunks accept --workers")
+        workers = [None]
+    else:
+        require(valid_workers(suite, workers) and workers[-1] <= (os.cpu_count() or 1),
+                "Start with 1 and increase up to the host CPU count (8 maximum for mobs)")
+    revision = command("git", "rev-parse", "HEAD")
+    dirty = bool(command("git", "status", "--porcelain"))
+    exe = build(suite)
+    host = {"os": platform.system(), "arch": platform.machine(), "cpu": platform.processor(),
+            "logical": os.cpu_count(), "rustc": command("rustc", "-V")}
+    report = {"format": 1, "suite": suite, "revision": revision, "dirty": dirty,
+              "host": host, "binary_sha256": digest(exe), "runs": args.runs,
+              "workers": workers, "records": []}
+    if live:
+        report["resources_sha256"] = resource_key(resources)
+    if suite == "chunks":
+        report["snapshots"] = [run_once(exe, suite, resources, w, True) for w in workers]
+        check_snapshots(report)
+    for i in range(args.runs):
+        offset = i % len(workers)
+        for w in workers[offset:] + workers[:offset]:
+            print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
+            report["records"].append({"workers": w, "raw": run_once(exe, suite, resources, w)})
+    require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
+            "Revision or executable changed during the run")
+    if live:
+        require(resource_key(resources) == report["resources_sha256"], "Resource inputs changed")
+    return report
+
+
+def check_snapshots(report):
+    checks = report["snapshots"]
+    require(len(checks) == len(report["workers"]) and checks, "Missing snapshot runs")
+    for w, pair in zip(report["workers"], checks):
+        for phase in ("terrain", "decorated"):
+            require(len(pair[phase]) == 64 and pair[phase] == checks[0][phase],
+                    f"{phase} snapshot mismatch at {w} workers")
+
+
+def normalize(suite, raw, w):
+    """Return nanoseconds per batch/step/tick and a repeatability signature."""
+    rows = {}
+    if suite == "scaling":
+        lanes = raw["lanes"]
+        require(lanes == [n for n in (1, 2, 4, 8) if n <= raw["available"]] and lanes,
+                "Inconsistent scaling lanes")
+        for item in raw["results"]:
+            name = item["workload"]
+            require(name in PROBES and (name, 1) not in rows, "Unexpected or duplicate probe")
+            for n, samples in zip(lanes, item["samples_ns"], strict=True):
+                require(len(samples) == 9, "Incomplete scaling samples")
+                rows[name, n] = samples
+        require(len(rows) == len(lanes) * len(PROBES), "Missing scaling probe")
+        return rows, raw["available"]
+    if suite == "ticks":
+        require(raw["benchmark"] == "level_ticks_bench" and raw["loaded_chunks"] == 10000
+                and raw["max_ticks_per_step"] == 500001, "Unexpected tick fixture")
+        for mode in raw["modes"]:
+            due = mode["due_ticks_per_step"]
+            for phase in ("begin", "full"):
+                samples = mode[f"{phase}_tick_ns_per_step"]["samples"]
+                require(len(samples) == raw["repeats"], "Incomplete tick samples")
+                rows[f"{phase}/{due}", 1] = samples
+        require(sorted(m["due_ticks_per_step"] for m in raw["modes"]) == [0, 10000, 500000],
+                "Unexpected tick loads")
+        return rows, raw["repeats"]
+    if suite == "mobs":
+        require(raw["benchmark"] == "mob_tick_bench" and raw["seed"] == 1234
+                and raw["mobs"] == 1500 and raw["ticks_per_repeat"] == 80
+                and raw["warmup_ticks"] == 20 and raw["spawning"] is False,
+                "Unexpected mob fixture")
+        signature = raw["repeat_hash"], raw["repeat_entities"]
+        repeats = raw["repeats_detail"]
+        require(raw["deterministic"] is True and len(repeats) == raw["repeats"] == 5
+                and signature[0] and signature[1] > 0
+                and all((r["hash"], r["entities"]) == signature for r in repeats),
+                f"Mob state diverged at {w} workers")
+        return {("mob_tick", w): [r["total_ns_per_tick"] for r in repeats]}, signature
+    require(suite == "chunks" and len(raw) == 2, "Expected two chunk phases")
+    for phase, count in (("proto", 256), ("decorate", 196)):
+        record = next((r for r in raw if r["phase"] == phase), None)
+        require(record and record["chunks"] == count, f"Invalid {phase} batch")
+        if phase == "proto":
+            require(record["threads"] == w, "Chunk worker count mismatch")
+        rows[phase, w] = [record["wall_s"] * 1e9]
+    return rows, None
+
+
+def analyze(report):
+    """Validate all runs before pooling samples. Also read the two original baselines."""
+    if isinstance(report, list):
+        report = {"suite": "scaling", "runs": len(report), "workers": [None],
+                  "records": [{"workers": None, "raw": r} for r in report]}
+    elif report.get("benchmark") == "level_ticks_bench":
+        report = {"suite": "ticks", "runs": 1, "workers": [None],
+                  "records": [{"workers": None, "raw": report}]}
+    else:
+        require(report["format"] == 1, "Unsupported report format")
+    suite, workers = report["suite"], report["workers"]
+    if suite in ("mobs", "chunks"):
+        require(valid_workers(suite, workers), "Missing or invalid worker baseline")
+    else:
+        require(workers == [None], "Unexpected worker configuration")
+    if suite == "chunks":
+        check_snapshots(report)
+    counts = dict.fromkeys(workers, 0)
+    pool = {}
+    signature = None
+    for i, record in enumerate(report["records"]):
+        w = record["workers"]
+        counts[w] += 1
+        rows, state = normalize(suite, record["raw"], w)
+        if i == 0:
+            signature = state
+        require(state == signature, f"Inconsistent {suite} results at {w} workers")
+        for key, samples in rows.items():
+            require(isinstance(samples, list) and samples and all(
+                type(x) in (float, int) and math.isfinite(x) and x > 0 for x in samples),
+                f"Invalid timing for {key}")
+            pool.setdefault(key, []).extend(samples)
+    require(pool and all(n == report["runs"] for n in counts.values()), "Incomplete series")
+    if suite == "chunks":
+        signature = report["snapshots"][0]
+    return pool, signature
+
+
+def compare(base, candidate):
+    for key in ("format", "suite", "workers", "host", "runs"):
+        require(base[key] == candidate[key], f"Incompatible {key}")
+    if base["suite"] in ("chunks", "mobs"):
+        require(base["resources_sha256"] == candidate["resources_sha256"], "Resource inputs differ")
+    before, state = analyze(base)
+    after, current = analyze(candidate)
+    require(state == current and before.keys() == after.keys(), "Workload or result changed")
+    changes = {}
+    for key, samples in before.items():
+        old = median(samples)
+        changes[key] = 100 * (median(after[key]) - old) / old
+    return changes
+
+
+def show(pool, changes=None):
+    print(f"{'workload':<20} {'lanes':>5} {'n':>5} {'median us':>14} {'MAD us':>12} {'speedup':>9}"
+          + ("     delta" if changes else ""))
+    for key, samples in sorted(pool.items()):
+        name, w = key
+        m = median(samples)
+        mad = median(abs(x - m) for x in samples)
+        speedup = median(pool[name, 1]) / m
+        print(f"{name:<20} {w:5} {len(samples):5} {m/1000:14.5f} {mad/1000:12.5f} {speedup:8.4f}x"
+              + (f" {changes[key]:+8.2f}%" if changes else ""))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    run = sub.add_parser("run", help="Build and measure a release example")
+    run.add_argument("suite", choices=EXAMPLES)
+    run.add_argument("output", type=Path)
+    run.add_argument("--runs", type=int, default=3)
+    run.add_argument("--workers", type=int, nargs="+")
+    run.add_argument("--resources", type=Path, default=ROOT / ".local/horizon-client/26.3")
+    summary = sub.add_parser("summary")
+    summary.add_argument("input", type=Path)
+    diff = sub.add_parser("compare", help="Positive deltas mean slower")
+    diff.add_argument("base", type=Path)
+    diff.add_argument("input", type=Path)
+    diff.add_argument("--fail-over", type=float, metavar="PERCENT")
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "run":
+            report = collect(args)
+            pool, _ = analyze(report)
+            args.output.parent.mkdir(exist_ok=True, parents=True)
+            if report["dirty"]:
+                print("Warning: local changes present at build time", file=sys.stderr)
+            with args.output.open("x", encoding="utf-8") as f:
+                json.dump(report, f, allow_nan=False)
+                f.write("\n")
+            show(pool)
+        else:
+            report = json.loads(args.input.read_text(encoding="utf-8-sig"))
+            pool, _ = analyze(report)
+            if args.action == "summary":
+                show(pool)
+            else:
+                base = json.loads(args.base.read_text(encoding="utf-8-sig"))
+                require(isinstance(base, dict) and isinstance(report, dict)
+                        and "format" in base and "format" in report,
+                        "Compare requires two versioned run reports")
+                deltas = compare(base, report)
+                show(pool, deltas)
+                if args.fail_over is not None:
+                    require(math.isfinite(args.fail_over) and args.fail_over >= 0, "Invalid threshold")
+                    if max(deltas.values()) > args.fail_over:
+                        return 1
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError,
+            subprocess.SubprocessError) as error:
+        print(f"skyline_bench: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

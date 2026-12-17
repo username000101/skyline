@@ -1,7 +1,8 @@
 # Phase 1 · Worker scaling
 
 [Source](../../crates/horizon-core/examples/skyline_scaling.rs) ·
-[Raw samples](scaling.json) · [Runtime audit](parallelism.md)
+[Raw samples](scaling.json) · [Runtime audit](parallelism.md) ·
+[Automated series and comparison](benchmarks.md)
 
 Run from the repository root. No game assets, window, network session or save
 directory are needed. Build once, then start the executable three times

@@ -7,8 +7,10 @@ many-core hosts. Keep a working single-worker path.
 
 **Status** — Phase 1 component measurements have started. The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
-The [scaling probe](scaling.md) runs without local game data. Full-world profiling
-and ranking of end-to-end costs remain open before runtime changes.
+The [benchmark runner](benchmarks.md) collects and compares four suites.
+The [scaling probe](scaling.md) and scheduled tick queue run without local game
+data. Full-world profiling and ranking of end-to-end costs remain open before
+runtime changes.
 The [Horizon file map](../architecture.md) describes the inherited code.
 The designs below are proposals unless identified as decisions.
 

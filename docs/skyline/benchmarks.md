@@ -1,0 +1,97 @@
+# Running Skyline benchmarks
+
+The [runner](../../tools/skyline_bench.py) uses Python 3.10+ and Cargo.
+Run from the repository root. On Windows with uv, replace `python3` with
+`uv run --no-project python` or use the Python executable from `uv python find`.
+
+## Collect and compare
+
+```sh
+python3 tools/skyline_bench.py run scaling target/skyline/base.json
+python3 tools/skyline_bench.py run ticks target/skyline/queue.json
+python3 tools/skyline_bench.py summary target/skyline/queue.json
+```
+
+Each `run` command builds the requested locked release example before collection.
+Each series defaults to three fresh processes per configuration. Set `--runs N`
+to change it. Use a new output filename each time. The runner refuses to
+overwrite an existing report. Keep reports outside tracked source directories.
+
+Collect the candidate on the same host after changing the implementation.
+Keep the benchmark workload fixed. Use an otherwise idle machine, stable power
+settings and repeat in reverse order when results are close.
+
+```sh
+python3 tools/skyline_bench.py run scaling target/skyline/candidate.json
+python3 tools/skyline_bench.py compare target/skyline/base.json target/skyline/candidate.json
+python3 tools/skyline_bench.py compare target/skyline/base.json target/skyline/candidate.json --fail-over 10
+```
+
+The table pools all timed samples for a workload and worker count. It shows
+the sample count, median and median absolute deviation (MAD) in microseconds.
+Speedup divides this report's one-worker median by its current row median.
+Delta compares each candidate median to the same row of the base. Positive
+values indicate longer execution. Variation across samples includes repeat
+noise within a process. These are batch statistics, unsuitable for frame tails.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Valid report or comparison within the requested limit |
+| 1 | At least one median slowed by **more than** the explicit percentage limit |
+| 2 | Build or run error, invalid data, inconsistent outcomes or incompatible comparison |
+
+Without a threshold, comparisons are informational. A threshold flags a change
+for investigation. Short operations are especially sensitive to timer resolution.
+
+## Workloads
+
+| Suite | Unit of one timed sample | Correctness check |
+|---|---|---|
+| `scaling` | 2,048 synthetic turns or 108,800 noise points, nine samples per row | The [Rust probe](scaling.md) compares every output with its serial reference. |
+| `ticks` | Collection or dispatch per step at 0, 10,000 or 500,000 due events | [LevelTicks fixture](audit.md) checks counts and collection order. |
+| `mobs` | Mean time per fixture tick over 80 ticks, five repeats per process | Repeat hashes and entity counts must agree across repeats, processes, workers and compared revisions. |
+| `chunks` | Time to generate 256 proto chunks or decorate 196 interior centers | A separate untimed run per worker count hashes both snapshots before collecting timings. |
+
+The last two suites require prepared 26.3 resources. The default directory is
+`.local/horizon-client/26.3`. Override it with `--resources DIR`.
+
+```sh
+python3 tools/skyline_bench.py run mobs target/skyline/mobs.json --workers 1 2 4 8
+python3 tools/skyline_bench.py run chunks target/skyline/chunks.json --workers 1 2 4 8
+```
+
+Worker lists start at one and increase. The default selects powers of two up
+to eight within the host CPU count. Chunks accept higher explicit counts up to
+the host count. Each round rotates the starting configuration. Every child
+runs in fresh temporary directories with private homes, audio and launcher
+updates disabled. The timeout is 15 minutes per benchmark process.
+
+For mobs, parallel mode stays on even at one worker to keep the same RNG
+policy. Requested workers are an upper bound. [Grouping decisions](parallelism.md)
+can still serialize a tick. The fixed fixture has 1,500 initial mobs, spawning
+off, seed 1234 and 20 warmup ticks. Its digest covers kind, rounded position
+and health. It cannot certify callback order or item ownership.
+
+For chunks, the fixture uses seed 1234, center (0, 0), size 16 and warmup.
+Snapshot runs consume temporary disk space. Only hashes persist. A changed
+serialization can also change the hash. Inspect differences before attributing
+them to terrain. This is a conservative comparison guard, not a requirement
+for future Skyline save formats. The timings exclude snapshot writing.
+
+## Report provenance
+
+Versioned JSON keeps the raw records, commit, dirty flag, binary SHA-256,
+host and Rust version. The runner checks the recorded host fields, suite,
+worker matrix and process count before comparing. For resource suites it also
+checks the contents of `facts.json` and the `worldgen` tree. Use identical
+remaining assets. A dirty flag means the commit alone cannot reproduce a build.
+The binary hash may differ between revisions. Keep the runner and fixture
+versions fixed across an experiment.
+
+The original unversioned baselines are readable with `summary` only.
+
+```sh
+python3 tools/skyline_bench.py summary docs/skyline/scaling.json
+python3 tools/skyline_bench.py summary docs/skyline/level-ticks-dcb5252.json
+python3 -m unittest discover -s tests -p test_skyline_bench.py
+```
