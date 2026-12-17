@@ -16,6 +16,12 @@ As of [6fff0fd](snapshot-6fff0fd.md), the server can check climbing while
 tick helpers build the initial ordered snapshot. All writes and repairs
 finish before the cursor starts. The turn dependencies below still apply.
 
+The [grid experiment](collision-d77eaa1.md) adds a second join after snapshot
+repair in benchmark builds. A helper builds the spatial grid while the server
+indexes IDs, species, solid slots and villagers. Both read the same snapshot.
+The game keeps these operations on the server. In either mode, turns see
+immediate grid updates and callback repairs remain ordered.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items

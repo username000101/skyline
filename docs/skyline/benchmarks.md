@@ -99,6 +99,12 @@ to check every shortcut against the resolver. Verification runs are excluded
 from performance comparisons. The blocked resolution time is part of
 `MoveResolve`. See [grounded descents](descent-2360a7a.md).
 
+Use `--serial-grid` to match the game's ordered grid construction. Without
+this flag, the mob benchmark tries the [helper experiment](collision-d77eaa1.md)
+at 1,024 or more creatures with four or more lanes and no native mods.
+The summary reports wall time including indexing and the join, plus helper
+builds per measured tick. This switch leaves snapshot preparation unchanged.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.

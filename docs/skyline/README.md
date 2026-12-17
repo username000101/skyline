@@ -16,6 +16,8 @@ descent shortcut](descent-2360a7a.md) reduced median fixture tick time.
 The [contact fixture](contacts-c534ac4.md) checks solid collisions and
 half-block steps across chunk boundaries. [Solid slot filtering](solid-0e4cce5.md)
 uses the current grid before reading distant snapshot entries.
+The [collision grid experiment](collision-d77eaa1.md) stays in the benchmark.
+It slowed preparation at 1,500 mobs and gave mixed tick times at 6,000.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
