@@ -91,10 +91,12 @@ def isolated(root, workers):
     return env
 
 
-def run_once(exe, suite, resources, workers, snapshot=False):
+def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
+        if descent:
+            env["MOB_TICK_BENCH_DESCENT"] = descent
 
         def invoke(*args):
             return command(exe, *args, cwd=root, env=env, timeout=900)
@@ -125,6 +127,7 @@ def run_once(exe, suite, resources, workers, snapshot=False):
 def collect(args):
     suite = args.suite
     require(not args.turn_profile or suite == "mobs", "Only mobs accepts --turn-profile")
+    require(not args.descent or args.turn_profile, "--descent requires --turn-profile")
     resources = args.resources.resolve()
     live = suite in ("mobs", "chunks")
     if live:
@@ -149,6 +152,7 @@ def collect(args):
               "workers": workers, "records": []}
     if args.turn_profile:
         report["turn_profile"] = True
+        report["descent"] = args.descent or "fast"
     if live:
         report["resources_sha256"] = resource_key(resources)
     if suite == "chunks":
@@ -158,7 +162,8 @@ def collect(args):
         offset = i % len(workers)
         for w in workers[offset:] + workers[:offset]:
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
-            report["records"].append({"workers": w, "raw": run_once(exe, suite, resources, w)})
+            raw = run_once(exe, suite, resources, w, descent=args.descent)
+            report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
     if live:
@@ -269,7 +274,7 @@ MOVE_STAGES = ("MoveEntities", "MoveResolve", "MovePosition", "MoveSupport", "Mo
 MOVE_COUNTS = ("empty_entities", "zero_input", "blocked_descent", "horizontal_clip", "chunk_crossings")
 
 
-def check_movement(repeat):
+def check_movement(repeat, descent=None, ticks=80):
     profile = repeat["turn_profile"]
     if "movement" not in repeat and not any(k.startswith("Move") for k in profile):
         return  # Original twelve-phase profiles.
@@ -286,6 +291,11 @@ def check_movement(repeat):
     nonempty = calls - counts["empty_entities"]
     require(type(boxes) is int and boxes >= nonempty and (nonempty or boxes == 0),
             "Invalid movement box count")
+    if descent or "blocked_resolve_ns" in counts:
+        ns, fast = counts["blocked_resolve_ns"], counts["fast_descents"]
+        require(type(ns) is int and 0 <= ns <= round(profile["MoveResolve"]["ns_per_tick"] * ticks)
+                and type(fast) is int and 0 <= fast <= counts["blocked_descent"]
+                and (descent != "reference" or fast == 0), "Invalid descent measurements")
 
 
 def turn_samples(report):
@@ -307,7 +317,7 @@ def turn_samples(report):
                 pool.setdefault((w, phase), []).append(ns)
                 total += ns
             require(0 < total <= repeat["total_ns_per_tick"], "Invalid exclusive time sum")
-            check_movement(repeat)
+            check_movement(repeat, report.get("descent"), record["raw"]["ticks_per_repeat"])
     return pool
 
 
@@ -328,9 +338,16 @@ def show_turns(report):
             print(f"  resolved moves across repeats {calls}")
             for key in (*MOVE_COUNTS, "entity_boxes"):
                 print(f"  {key} {sum(r['movement'][key] for r in repeats)}")
+            if "blocked_resolve_ns" in repeats[0]["movement"]:
+                ticks = report["records"][0]["raw"]["ticks_per_repeat"]
+                blocked = median(r["movement"]["blocked_resolve_ns"] for r in repeats)
+                print(f"  blocked resolution median {blocked / ticks / 1000:.3f} us/tick")
+                print(f"  fast descents {sum(r['movement']['fast_descents'] for r in repeats)}")
 
 
 def compare(base, candidate):
+    require("verify" not in (base.get("descent"), candidate.get("descent")),
+            "Verification timings are not performance samples")
     require(base.get("turn_profile", False) == candidate.get("turn_profile", False),
             "Incompatible turn instrumentation")
     for key in ("format", "suite", "workers", "host", "runs"):
@@ -371,6 +388,8 @@ def main(argv=None):
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
     run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
+    run.add_argument("--descent", choices=("fast", "reference", "verify"),
+                     help="Select the movement resolver in a turn profile")
     run.add_argument("--resources", type=Path, default=lab.RESOURCES)
     summary = sub.add_parser("summary")
     summary.add_argument("input", type=Path)

@@ -69,6 +69,21 @@ class SkylineBenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "turn phases"):
             bench.compare(*reports)
 
+    def test_blocked_resolution_is_a_subset_of_resolution_time(self):
+        repeat = {
+            "movement": dict(empty_entities=3, entity_boxes=0, zero_input=0, blocked_descent=2,
+                             horizontal_clip=0, chunk_crossings=0, fast_descents=1,
+                             blocked_resolve_ns=1500),
+            "turn_profile": {k: dict(calls=3, ns_per_tick=20) for k in (
+                "MoveSetup", "MoveEntities", "MoveResolve", "MovePosition", "MoveSupport", "MoveFinish")},
+        }
+        bench.check_movement(repeat, "fast")
+        with self.assertRaisesRegex(ValueError, "descent"):
+            bench.check_movement(repeat, "reference")
+        repeat["movement"]["blocked_resolve_ns"] = 1601
+        with self.assertRaisesRegex(ValueError, "descent"):
+            bench.check_movement(repeat, "fast")
+
     def test_turn_timing_is_exclusive_and_separate_from_plain_ticks(self):
         baseline = series("mobs", [mobs(100), mobs(90)])
         report = series("mobs", [mobs(120), mobs(110)])
