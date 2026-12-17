@@ -814,6 +814,10 @@ impl Mob {
         events: &mut Vec<MobEvent>,
         gate: &mut MoveGate,
     ) {
+        #[cfg(feature = "mob-turn-profile")]
+        use super::turn_profile::{self, Phase};
+        #[cfg(feature = "mob-turn-profile")]
+        let mut timing = turn_profile::enter(Phase::MoveSetup);
         crate::move_gate::arm(
             gate,
             w.loop_context,
@@ -851,7 +855,11 @@ impl Mob {
         // Entity.collide: the world border's walls stop the mob too, and so
         // do the entities it may not pass through.
         let border = w.border.map(|b| (b, [self.position.x, self.position.z]));
+        #[cfg(feature = "mob-turn-profile")]
+        timing.advance(Phase::MoveEntities);
         let entities = self.entity_collisions(w, wanted);
+        #[cfg(feature = "mob-turn-profile")]
+        timing.advance(Phase::MoveResolve);
         let moved = crate::move_gate::scene_resolve_in_border_with(
             gate,
             scene,
@@ -863,6 +871,8 @@ impl Mob {
             &entities,
         )
         .unwrap_or(Vec3::ZERO);
+        #[cfg(feature = "mob-turn-profile")]
+        timing.advance(Phase::MovePosition);
         let length = moved.x * moved.x + moved.y * moved.y + moved.z * moved.z;
         let wanted_length = wanted.x * wanted.x + wanted.y * wanted.y + wanted.z * wanted.z;
         if length > 1.0e-7 || wanted_length - length < 1.0e-7 {
@@ -895,7 +905,11 @@ impl Mob {
         self.on_ground = self.vertical_collision_below;
         // Entity.setOnGroundWithMovement's checkSupportingBlock, before
         // checkFallDamage reads the landing block (getOnPosLegacy).
+        #[cfg(feature = "mob-turn-profile")]
+        timing.advance(Phase::MoveSupport);
         self.check_supporting_block(w, Some(moved));
+        #[cfg(feature = "mob-turn-profile")]
+        timing.advance(Phase::MoveFinish);
         // Strider.checkFallDamage: lava breaks any fall, and the fluid state
         // waits for the next baseTick; Bat and Bee.checkFallDamage do nothing.
         if self.kind.flags.lava_walker && self.fluids.in_lava {
@@ -909,6 +923,18 @@ impl Mob {
         // horizontal speed of whatever the mob stands in or on.
         let factor = self.block_speed_factor(w);
         self.velocity = horizon_world::entity_move::scale_by_block_speed(self.velocity, factor);
+        #[cfg(feature = "mob-turn-profile")]
+        {
+            drop(timing);
+            let chunk = |p: Vec3| (p.x.floor_i32() >> 4, p.z.floor_i32() >> 4);
+            turn_profile::record_move(
+                entities.len(),
+                wanted == Vec3::ZERO,
+                wanted.x == 0.0 && wanted.z == 0.0 && wanted.y < 0.0 && moved == Vec3::ZERO,
+                x_hit || z_hit,
+                chunk(from) != chunk(self.position),
+            );
+        }
     }
     /// `Entity.restituteMovementAfterCollisions`, shared by travel and piston pushes.
     pub fn restitute_movement(

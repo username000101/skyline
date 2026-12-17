@@ -10,6 +10,12 @@ pub enum Phase {
     Selectors,
     Navigation,
     Travel,
+    MoveSetup,
+    MoveEntities,
+    MoveResolve,
+    MovePosition,
+    MoveSupport,
+    MoveFinish,
     BlockEffects,
     Push,
     Finish,
@@ -18,7 +24,7 @@ pub enum Phase {
 }
 
 use Phase::*;
-const PHASES: [Phase; 12] = [
+const PHASES: [Phase; 18] = [
     Setup,
     Body,
     Base,
@@ -26,6 +32,12 @@ const PHASES: [Phase; 12] = [
     Selectors,
     Navigation,
     Travel,
+    MoveSetup,
+    MoveEntities,
+    MoveResolve,
+    MovePosition,
+    MoveSupport,
+    MoveFinish,
     BlockEffects,
     Push,
     Finish,
@@ -38,6 +50,36 @@ struct Profile {
     active: Option<(Phase, Instant)>,
     ns: [u64; PHASES.len()],
     calls: [u64; PHASES.len()],
+    movement: Movement,
+}
+
+/// Counts for calls that reached the scene resolver. Categories may overlap.
+#[derive(Default)]
+pub struct Movement {
+    pub empty_entities: u64,
+    pub entity_boxes: u64,
+    pub zero_input: u64,
+    pub blocked_descent: u64,
+    pub horizontal_clip: u64,
+    pub chunk_crossings: u64,
+}
+
+pub fn record_move(
+    boxes: usize,
+    zero_input: bool,
+    blocked_descent: bool,
+    horizontal_clip: bool,
+    crossed: bool,
+) {
+    PROFILE.with_borrow_mut(|p| {
+        let m = &mut p.movement;
+        m.empty_entities += u64::from(boxes == 0);
+        m.entity_boxes += boxes as u64;
+        m.zero_input += u64::from(zero_input);
+        m.blocked_descent += u64::from(blocked_descent);
+        m.horizontal_clip += u64::from(horizontal_clip);
+        m.chunk_crossings += u64::from(crossed);
+    });
 }
 
 impl Profile {
@@ -59,6 +101,16 @@ thread_local! {
 #[must_use]
 pub struct Scope(Option<Phase>, PhantomData<Rc<()>>);
 
+impl Scope {
+    /// Adjacent stages of one move share a single clock read at each boundary.
+    pub fn advance(&mut self, phase: Phase) {
+        PROFILE.with_borrow_mut(|p| {
+            p.calls[phase as usize] += 1;
+            p.switch(Some(phase), Instant::now());
+        });
+    }
+}
+
 impl Drop for Scope {
     fn drop(&mut self) {
         PROFILE.with_borrow_mut(|p| {
@@ -75,19 +127,42 @@ pub fn enter(phase: Phase) -> Scope {
 }
 
 /// Drain on the server thread between benchmark repeats.
-pub fn take() -> impl Iterator<Item = (Phase, u64, u64)> {
+pub fn take() -> (impl Iterator<Item = (Phase, u64, u64)>, Movement) {
     let profile = PROFILE.take();
     assert!(profile.active.is_none());
-    PHASES.into_iter().map(move |phase| {
+    let timings = PHASES.into_iter().map(move |phase| {
         let i = phase as usize;
         (phase, profile.ns[i], profile.calls[i])
-    })
+    });
+    (timings, profile.movement)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn adjacent_move_stages_restore_parent_and_drain_between_repeats() {
+        {
+            let _travel = enter(Travel);
+            let mut movement = enter(MoveSetup);
+            movement.advance(MoveEntities);
+            movement.advance(MoveResolve);
+            record_move(0, false, true, false, false);
+            record_move(2, false, false, true, true);
+        }
+        let (timings, m) = take();
+        assert_eq!(timings.map(|(_, _, n)| n).sum::<u64>(), 4);
+        assert_eq!(
+            (m.empty_entities, m.entity_boxes, m.blocked_descent),
+            (1, 2, 1)
+        );
+        assert_eq!((m.horizontal_clip, m.chunk_crossings), (1, 1));
+        let (mut timings, m) = take();
+        assert!(timings.all(|(_, ns, calls)| ns == 0 && calls == 0));
+        assert_eq!(m.entity_boxes, 0);
+    }
 
     #[test]
     fn child_time_is_excluded_and_parent_resumes() {

@@ -501,7 +501,16 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         #[cfg(feature = "mob-turn-profile")]
         {
             let row = repeat_rows.last_mut().unwrap();
-            for (phase, ns, calls) in horizon_client::mobs::turn_profile::take() {
+            let (timings, movement) = horizon_client::mobs::turn_profile::take();
+            row["movement"] = json!({
+                "empty_entities": movement.empty_entities,
+                "entity_boxes": movement.entity_boxes,
+                "zero_input": movement.zero_input,
+                "blocked_descent": movement.blocked_descent,
+                "horizontal_clip": movement.horizontal_clip,
+                "chunk_crossings": movement.chunk_crossings,
+            });
+            for (phase, ns, calls) in timings {
                 row["turn_profile"][format!("{phase:?}")] = json!({
                     "ns_per_tick": ns as f64 / config.ticks as f64,
                     "calls": calls,
