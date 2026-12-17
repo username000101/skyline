@@ -61,6 +61,26 @@ class SkylineBenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "preparation timings"):
             bench.analyze(report)
 
+    def test_sweep_hits_require_a_shared_snapshot(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["workers"][1] = report["records"][1]["workers"] = 4
+        for record in report["records"]:
+            raw = record["raw"]
+            raw.update(serial_collision_grid=False, parallel_sweeps=True)
+            raw["phases"] = {p: {"samples_ns_per_tick": [10] * 5}
+                             for p in ("creature_snapshot", "creature_collision_prepare")}
+            for repeat in raw["repeats_detail"]:
+                repeat.update(shared_collision_grids=0, sweep_hits=0)
+        repeat.update(shared_collision_grids=80, sweep_hits=87)
+        bench.analyze(report)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bench.show_grid(report)
+        self.assertIn("87 planned sweeps used", out.getvalue())
+        repeat["shared_collision_grids"] = 0
+        with self.assertRaisesRegex(ValueError, "sweep hit"):
+            bench.analyze(report)
+
     def test_contacts_need_stable_cross_chunk_stops_and_steps(self):
         report = series("mobs", [mobs(100), mobs(100)])
         for record in report["records"]:

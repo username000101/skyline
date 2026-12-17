@@ -92,7 +92,7 @@ def isolated(root, workers):
 
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
-             serial_grid=False):
+             serial_grid=False, sweeps=False):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -100,6 +100,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_DESCENT"] = descent
         if serial_grid:
             env["MOB_TICK_BENCH_SERIAL_GRID"] = "1"
+        if sweeps:
+            env["MOB_TICK_BENCH_SWEEPS"] = "1"
 
         def invoke(*args):
             return command(exe, *args, cwd=root, env=env, timeout=900)
@@ -118,6 +120,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             require(raw.get("scene", "flat") == scene, "Unexpected mob scene")
             require(raw.get("serial_collision_grid", False) is serial_grid,
                     "Requested collision grid mode unavailable")
+            require(raw.get("parallel_sweeps", False) is sweeps, "Requested sweep mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
         output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
@@ -138,6 +141,8 @@ def collect(args):
     require(not args.descent or args.turn_profile, "--descent requires --turn-profile")
     require(not args.scene or suite == "mobs", "Only mobs accepts --scene")
     require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
+    require(not args.sweeps or (suite == "mobs" and not args.serial_grid),
+            "--sweeps requires mobs with fused grid")
     resources = args.resources.resolve()
     live = suite in ("mobs", "chunks")
     if live:
@@ -173,7 +178,7 @@ def collect(args):
         for w in workers[offset:] + workers[:offset]:
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
             raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
-                           serial_grid=args.serial_grid)
+                           serial_grid=args.serial_grid, sweeps=args.sweeps)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -229,6 +234,9 @@ def normalize(suite, raw, w):
                 and signature[0] and signature[1] > 0
                 and all((r["hash"], r["entities"]) == signature for r in repeats),
                 f"Mob state diverged at {w} workers")
+        sweeps = raw.get("parallel_sweeps", False)
+        require(type(sweeps) is bool and (not sweeps or raw.get("serial_collision_grid") is False),
+                "Invalid sweep mode")
         if "serial_collision_grid" in raw:
             serial = raw["serial_collision_grid"]
             require(type(serial) is bool, "Invalid collision grid mode")
@@ -241,6 +249,10 @@ def normalize(suite, raw, w):
                 shared = repeat.get("shared_collision_grids")
                 require(type(shared) is int and 0 <= shared <= raw["ticks_per_repeat"]
                         and (not shared or (not serial and w >= 4)), "Invalid helper grid count")
+                if "parallel_sweeps" in raw:
+                    hits = repeat.get("sweep_hits")
+                    require(type(hits) is int and hits >= 0 and (not hits or (sweeps and shared)),
+                            "Invalid sweep hit count")
         scene = raw.get("scene", "flat")
         require(scene in ("flat", "contacts"), "Unknown mob scene")
         name = "mob_tick"
@@ -288,6 +300,8 @@ def analyze(report):
         counts[w] += 1
         rows, state = normalize(suite, record["raw"], w)
         if suite == "mobs":
+            require(record["raw"].get("parallel_sweeps") is
+                    report["records"][0]["raw"].get("parallel_sweeps"), "Mixed sweep modes")
             require(record["raw"].get("serial_collision_grid") is
                     report["records"][0]["raw"].get("serial_collision_grid"),
                     "Mixed collision grid modes")
@@ -371,7 +385,11 @@ def show_grid(report):
             run["phases"]["creature_collision_prepare"]["samples_ns_per_tick"], strict=True)]
         shared = sum(t["shared_collision_grids"] for run in runs for t in run["repeats_detail"])
         ticks = sum(run["ticks_per_repeat"] * run["repeats"] for run in runs)
-        print(f"{w:5} {median(ns) / 1000:12.3f} {shared}/{ticks}")
+        extra = ""
+        if runs[0].get("parallel_sweeps"):
+            hits = sum(t["sweep_hits"] for run in runs for t in run["repeats_detail"])
+            extra = f"  {hits} planned sweeps used"
+        print(f"{w:5} {median(ns) / 1000:12.3f} {shared}/{ticks}{extra}")
 
 
 def show_turns(report):
@@ -443,6 +461,8 @@ def main(argv=None):
     run.add_argument("--scene", choices=("flat", "contacts"), help="Mob fixture layout")
     run.add_argument("--serial-grid", action="store_true",
                      help="Build the collision grid on the server without changing other tick phases")
+    run.add_argument("--sweeps", action="store_true",
+                     help="Compute motion candidates on snapshot workers when eligible")
     run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
     run.add_argument("--descent", choices=("fast", "reference", "verify"),
                      help="Select the movement resolver in a turn profile")
