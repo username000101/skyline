@@ -56,6 +56,8 @@ pub struct BenchConfig {
     pub spawning: bool,
     /// Reserve part of the population for forced contact and step probes.
     pub contacts: bool,
+    /// Add moving block assemblies and driven press probes to contacts.
+    pub factory: bool,
 }
 
 /// The outcome of [`run`]: the report JSON and whether every repeat ended
@@ -90,6 +92,7 @@ const FIRST_SPAWN_ID: u32 = 1_000_000;
 /// the wall time of the whole bench tick (blocks, items and mobs), measured
 /// outside the spans; the rest are span sums.
 const PHASES: &[&str] = &[
+    "factory_motion",
     "tick_mobs",
     "tick_creature_entities",
     "creature_prepare",
@@ -141,6 +144,9 @@ struct Placement {
 
 const CONTACT_ROWS: usize = 48;
 const PROBES: usize = CONTACT_ROWS * 3;
+
+#[path = "mob_tick_bench/factory.rs"]
+mod factory;
 
 fn contact_row(i: usize) -> (i32, i32) {
     ((i as i32 % 6 - 3) * 16, -56 + (i as i32 / 6) * 6)
@@ -429,6 +435,11 @@ fn reset_fixture(
                 mob.velocity = Vec3::new(1.0, -0.08, 0.0);
             }
         }
+        if config.factory && (PROBES..PROBES + factory::PRESSES).contains(&index) {
+            mob.no_ai = true;
+            mob.behaviour.navigation_ticks = true;
+            mob.on_ground = true;
+        }
         game.mobs.push(mob);
     }
     Ok(())
@@ -501,6 +512,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
 
     if config.mobs == 0 || config.ticks == 0 || config.repeats == 0 {
         return Err("--mobs, --ticks and --repeats must be positive".into());
+    }
+    if config.factory && (!config.contacts || config.mobs < PROBES + factory::PRESSES) {
+        return Err(format!("factory requires at least {} mobs", PROBES + factory::PRESSES));
     }
     if config.contacts && config.mobs < PROBES {
         return Err(format!("contacts requires at least {PROBES} mobs"));
@@ -576,13 +590,20 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     if config.contacts {
         place_contacts(&game, &mut placements)?;
     }
+    if config.factory {
+        factory::place(&game, &mut placements)?;
+    }
 
     horizon_client::spans::enable(true);
     let _ = horizon_client::spans::take_raw();
 
     // Warm up on a fixture the measured repeats then reset away.
     reset_fixture(&mut game, config, &placements)?;
-    for _ in 0..config.warmup_ticks {
+    let mut warm = factory::Factory::default();
+    for tick in 0..config.warmup_ticks {
+        if config.factory {
+            warm.drive(&mut game, tick)?;
+        }
         if config.contacts {
             Contacts::drive(&mut game);
         }
@@ -607,14 +628,21 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         drop(horizon_client::mobs::turn_profile::take());
         let mut phase_ns: BTreeMap<&'static str, f64> = BTreeMap::new();
         let mut contacts = Contacts::default();
+        let mut factory = factory::Factory::default();
         let started = Instant::now();
         for tick in 0..config.ticks {
+            if config.factory {
+                horizon_client::spans::time("factory_motion", || factory.drive(&mut game, tick))?;
+            }
             if config.contacts {
                 Contacts::drive(&mut game);
             }
             bench_tick(&mut game)?;
             if config.contacts {
                 contacts.observe(&game, tick == 0)?;
+            }
+            if config.factory {
+                factory.observe(&game, tick)?;
             }
             if trace && (tick + 1) % 10 == 0 {
                 let (hash, entities) = state_digest(&game);
@@ -647,6 +675,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
                 "cross_chunk_stops": contacts.stops,
                 "cross_chunk_steps": contacts.steps,
             });
+        }
+        if config.factory {
+            repeat_rows.last_mut().unwrap()["factory"] = factory.report();
         }
         #[cfg(feature = "mob-turn-profile")]
         {
@@ -684,7 +715,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     }
     let report = json!({
         "benchmark": "mob_tick_bench",
-        "scene": if config.contacts { "contacts" } else { "flat" },
+        "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },
         "serial_collision_grid": game.creatures.serial_collision_grid,
         "parallel_sweeps": game.creatures.parallel_sweeps,
         "terrain_motion": std::env::var("MOB_TICK_BENCH_TERRAIN").ok(),
