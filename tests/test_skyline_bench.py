@@ -33,6 +33,24 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_turn_timing_is_exclusive_and_separate_from_plain_ticks(self):
+        baseline = series("mobs", [mobs(100), mobs(90)])
+        report = series("mobs", [mobs(120), mobs(110)])
+        report["turn_profile"] = True
+        for record in report["records"]:
+            for i, repeat in enumerate(record["raw"]["repeats_detail"]):
+                repeat["turn_profile"] = {
+                    "Setup": {"ns_per_tick": 10 + i, "calls": 80},
+                    "Travel": {"ns_per_tick": 60, "calls": 80},
+                }
+        bench.analyze(report)
+        self.assertEqual(bench.turn_samples(report)[2, "Setup"], [10, 11, 12, 13, 14])
+        with self.assertRaisesRegex(ValueError, "instrumentation"):
+            bench.compare(baseline, report)
+        report["records"][0]["raw"]["repeats_detail"][0]["turn_profile"]["Travel"]["ns_per_tick"] = 115
+        with self.assertRaisesRegex(ValueError, "exclusive"):
+            bench.analyze(report)
+
     def test_archived_samples_reproduce_noise_timing(self):
         data = json.loads((bench.ROOT / "docs/skyline/scaling.json").read_text())
         pool, _ = bench.analyze(data)

@@ -37,9 +37,10 @@ def command(*args, cwd=ROOT, env=None, timeout=None):
                           stdout=subprocess.PIPE, check=True, timeout=timeout).stdout.strip()
 
 
-def build(suite):
+def build(suite, turn_profile=False):
     package, example = EXAMPLES[suite]
-    flags = ["--features", "mob-tick-bench"] if suite == "mobs" else []
+    feature = "mob-turn-profile" if turn_profile else "mob-tick-bench"
+    flags = ["--features", feature] if suite == "mobs" else []
     output = command("cargo", "build", "--release", "--locked", "-p", package,
                      "--example", example, "--message-format=json-render-diagnostics", *flags)
     for line in output.splitlines():
@@ -123,6 +124,7 @@ def run_once(exe, suite, resources, workers, snapshot=False):
 
 def collect(args):
     suite = args.suite
+    require(not args.turn_profile or suite == "mobs", "Only mobs accepts --turn-profile")
     resources = args.resources.resolve()
     live = suite in ("mobs", "chunks")
     if live:
@@ -139,12 +141,14 @@ def collect(args):
                 "Start with 1 and increase up to the host CPU count (8 maximum for mobs)")
     revision = command("git", "rev-parse", "HEAD")
     dirty = bool(command("git", "status", "--porcelain"))
-    exe = build(suite)
+    exe = build(suite, args.turn_profile)
     host = {"os": platform.system(), "arch": platform.machine(), "cpu": platform.processor(),
             "logical": os.cpu_count(), "rustc": command("rustc", "-V")}
     report = {"format": 1, "suite": suite, "revision": revision, "dirty": dirty,
               "host": host, "binary_sha256": digest(exe), "runs": args.runs,
               "workers": workers, "records": []}
+    if args.turn_profile:
+        report["turn_profile"] = True
     if live:
         report["resources_sha256"] = resource_key(resources)
     if suite == "chunks":
@@ -255,10 +259,46 @@ def analyze(report):
     require(pool and all(n == report["runs"] for n in counts.values()), "Incomplete series")
     if suite == "chunks":
         signature = report["snapshots"][0]
+    if report.get("turn_profile"):
+        require(suite == "mobs", "Unexpected turn profile")
+        turn_samples(report)
     return pool, signature
 
 
+def turn_samples(report):
+    """Pool per-repeat exclusive times separately from uninstrumented workloads."""
+    pool = {}
+    phases = None
+    for record in report["records"]:
+        w = record["workers"]
+        for repeat in record["raw"]["repeats_detail"]:
+            profile = repeat["turn_profile"]
+            if phases is None:
+                phases = profile.keys()
+            require(profile.keys() == phases and "Setup" in profile, "Incomplete turn profile")
+            total = 0
+            for phase, row in profile.items():
+                ns, calls = row["ns_per_tick"], row["calls"]
+                require(type(ns) in (float, int) and math.isfinite(ns) and ns >= 0
+                        and type(calls) is int and calls >= 0, "Invalid turn sample")
+                pool.setdefault((w, phase), []).append(ns)
+                total += ns
+            require(0 < total <= repeat["total_ns_per_tick"], "Invalid exclusive time sum")
+    return pool
+
+
+def show_turns(report):
+    samples = turn_samples(report)
+    print("Instrumented turns (exclusive median us/tick)")
+    for w in report["workers"]:
+        rows = [(median(values), phase) for (worker, phase), values in samples.items() if worker == w]
+        for ns, phase in sorted(rows, reverse=True):
+            print(f"{phase:<20} {w:5} {ns / 1000:12.3f}")
+
+
 def compare(base, candidate):
+    require(base.get("turn_profile", False) == candidate.get("turn_profile", False),
+            "Incompatible turn instrumentation")
     for key in ("format", "suite", "workers", "host", "runs"):
         require(base[key] == candidate[key], f"Incompatible {key}")
     if base["suite"] in ("chunks", "mobs"):
@@ -293,6 +333,7 @@ def main(argv=None):
     run.add_argument("output", type=Path)
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
+    run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
     run.add_argument("--resources", type=Path, default=lab.RESOURCES)
     summary = sub.add_parser("summary")
     summary.add_argument("input", type=Path)
@@ -328,6 +369,8 @@ def main(argv=None):
                     require(math.isfinite(args.fail_over) and args.fail_over >= 0, "Invalid threshold")
                     if max(deltas.values()) > args.fail_over:
                         return 1
+        if isinstance(report, dict) and report.get("turn_profile") and args.action != "compare":
+            show_turns(report)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError,
             subprocess.SubprocessError) as error:
         print(f"skyline_bench: {error}", file=sys.stderr)
