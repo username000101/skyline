@@ -299,6 +299,8 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) parallel_sweeps: bool,
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) terrain_motion: Option<horizon_client::mobs::seen_grid::TerrainMode>,
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) shared_collision_grids: usize,
     pub(super) tick_species_slots: horizon_client::mobs::species_slots::SpeciesSlots,
     pickable_projectile_targets: Vec<(Who, Aabb)>,
@@ -1483,6 +1485,8 @@ impl Game<'_> {
         let fuse = !self.creatures.serial_collision_grid && self.mobs.len() >= 1024;
         #[cfg(feature = "mob-tick-bench")]
         let sweeps = self.creatures.parallel_sweeps;
+        #[cfg(feature = "mob-tick-bench")]
+        let terrain = self.creatures.terrain_motion;
         #[cfg(not(feature = "mob-tick-bench"))]
         let fuse = false;
         let mut grid = std::mem::take(&mut self.creatures.tick_grid);
@@ -1493,8 +1497,11 @@ impl Game<'_> {
             let mobs: &[Mob] = &self.mobs;
             let items = self.items();
             let mut climb = || climbing.extend(mobs.iter().map(|m| m.on_climbable(&w)));
-            // Ladder hooks and world reads stay on the server thread. Keep the
-            // original two passes for mods and small populations. One helper
+            // Ladder hooks stay on the server. Only immutable chunk storage
+            // and the collision registry enter the optional terrain pass.
+            #[cfg(feature = "mob-tick-bench")]
+            let (chunks, binding) = (&w.world.chunks, w.collision);
+            // Keep both passes for mods and small populations. One helper
             // cost more than it saved in the 1,500-mob benchmark.
             let shared = mobs.len() >= 512
                 && horizon_client::parallel::lanes() >= 4
@@ -1509,6 +1516,10 @@ impl Game<'_> {
                             #[cfg(feature = "mob-tick-bench")]
                             if sweeps {
                                 grid.prepare_sweeps(rows);
+                            }
+                            #[cfg(feature = "mob-tick-bench")]
+                            if let Some(mode) = terrain {
+                                grid.prepare_terrain(rows, chunks, binding, mode);
                             }
                         }
                     },

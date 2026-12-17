@@ -948,6 +948,25 @@ impl Mob {
         #[cfg(not(feature = "mob-turn-profile"))]
         let enabled = true;
         let stopped = enabled && entities.is_empty() && self.resting_on_cube(w, bounds, wanted);
+        #[cfg(any(test, feature = "mob-sweeps"))]
+        let terrain = w.others_grid.and_then(|grid| {
+            if !grid.terrain.active
+                || stopped
+                || !enabled
+                || !self.on_ground
+                || !entities.is_empty()
+                || w.mob_hooks.is_some()
+                || !mod_api::__private::mods().is_empty()
+                || border.is_some_and(|(b, [x, z])| {
+                    b.is_inside_close_to_border(x, z, bounds.expand_towards(wanted))
+                })
+            {
+                return None;
+            }
+            grid.terrain.resolve(&w.world.chunks, bounds, wanted)
+        });
+        #[cfg(not(any(test, feature = "mob-sweeps")))]
+        let terrain: Option<(Vec3, bool)> = None;
         let resolve = || {
             crate::move_gate::scene_resolve_in_border_with(
                 gate,
@@ -967,6 +986,15 @@ impl Mob {
                 assert_eq!(resolve(), Vec3::ZERO, "descent mismatch at {from:?}");
             }
             Vec3::ZERO
+        } else if let Some((movement, verify)) = terrain {
+            if verify {
+                assert_eq!(
+                    resolve(),
+                    movement,
+                    "terrain mismatch at {from:?} for {wanted:?}"
+                );
+            }
+            movement
         } else {
             resolve()
         };
@@ -2968,9 +2996,8 @@ mod tests {
             );
             pig.velocity = Vec3::new(3.0, 0.0, 0.0);
             let shell = std::sync::Arc::new(types.types["minecraft:shulker"].clone());
-            let row = |id, x| {
-                Mob::new(id, shell.clone(), Vec3::new(x, 64.0, 0.5), 0.0).seen(None, items)
-            };
+            let row =
+                |id, x| Mob::new(id, shell.clone(), Vec3::new(x, 64.0, 0.5), 0.0).seen(None, items);
             let slots: Vec<u32> = (0..64).collect();
             let mut rows: Vec<_> = slots.iter().map(|&i| row(i + 1, -64.5)).collect();
             rows[3] = row(4, 21.5);
@@ -3002,6 +3029,61 @@ mod tests {
             grid.rebuild(rows.iter().map(|s| s.bounds));
             assert_eq!(sweep(&rows, &grid, 3.0), [rows[3].bounds, rows[63].bounds]);
             assert_eq!(grid.sweep_hits(), 2);
+        });
+    }
+
+    #[test]
+    fn terrain_motion_crosses_chunks_but_rejects_a_changed_floor_or_wall() {
+        use crate::mobs::seen_grid::{SeenGrid, TerrainMode};
+        crate::mobs::world::with_test_world(&[], |w, types| {
+            let air = w.registry.default_state("minecraft:air").unwrap();
+            let stone = w.registry.default_state("minecraft:stone").unwrap();
+            let mut world = crate::world::World::new(air, 0);
+            for cx in [-1, 0] {
+                world.chunks.insert(
+                    (cx, 0),
+                    std::sync::Arc::new(crate::chunk::Chunk::empty(cx, 0)),
+                );
+            }
+            for x in -4..4 {
+                for z in 4..12 {
+                    world.set(x, 63, z, stone).unwrap();
+                }
+            }
+            let kind = std::sync::Arc::new(types.types["minecraft:pig"].clone());
+            let pig = |x| Mob::new(1, kind.clone(), Vec3::new(x, 64.0, 8.0), 0.0);
+            let rows = [-0.25, 1.5].map(|x| pig(x).seen(None, w.items.unwrap()));
+            let mut grid = SeenGrid::new(rows.iter().map(|s| s.bounds));
+            let delta = Vec3::new(0.75, -0.125, -0.125);
+            let bounds = rows[0].bounds;
+            grid.prepare_terrain(&rows, &world.chunks, w.collision, TerrainMode::Verify);
+            let mut mover = pig(-0.25);
+            mover.on_ground = true;
+            mover.velocity = delta;
+            let mut level = crate::health::TestLevel::new(0);
+            mover.do_move(
+                &MobWorld {
+                    world: &world,
+                    others_grid: Some(&grid),
+                    ..w.clone()
+                },
+                &mut level.level(),
+                &mut Vec::new(),
+                &mut MoveGate::new(),
+            );
+            assert_eq!(mover.position, Vec3::new(0.5, 64.0, 7.875));
+            assert!(mover.on_ground && mover.vertical_collision_below);
+            assert_eq!(grid.terrain_stats(), (2, 1));
+            grid.prepare_terrain(&rows, &world.chunks, w.collision, TerrainMode::Verify);
+            assert_eq!(grid.terrain_stats(), (2, 1));
+            world.set(0, 64, 8, stone).unwrap();
+            assert!(grid.terrain.resolve(&world.chunks, bounds, delta).is_none());
+            grid.prepare_terrain(&rows, &world.chunks, w.collision, TerrainMode::Verify);
+            assert!(grid.terrain.resolve(&world.chunks, bounds, delta).is_none());
+            world.set(0, 64, 8, air).unwrap();
+            world.set(-1, 63, 8, air).unwrap();
+            grid.prepare_terrain(&rows, &world.chunks, w.collision, TerrainMode::Verify);
+            assert!(grid.terrain.resolve(&world.chunks, bounds, delta).is_none());
         });
     }
 

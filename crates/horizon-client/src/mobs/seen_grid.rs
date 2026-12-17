@@ -7,6 +7,10 @@ use horizon_core::jmath::Floor;
 
 #[cfg(any(test, feature = "mob-sweeps"))]
 mod sweeps;
+#[cfg(any(test, feature = "mob-sweeps"))]
+mod terrain;
+#[cfg(any(test, feature = "mob-sweeps"))]
+pub use terrain::TerrainMode;
 
 /// Width of a grid column, in blocks. Wide enough that a push query (a mob's
 /// own box, plus the widest-box margin) touches one or two columns per axis
@@ -27,6 +31,8 @@ const DENSE_CELLS_PER_ENTRY: usize = 4;
 pub struct SeenGrid {
     #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) sweeps: sweeps::Sweeps,
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(crate) terrain: terrain::Terrain,
     /// List index by packed column, for spread-out snapshots.
     sparse: FxHashMap<u64, u32>,
     /// List index by flattened position in the column box, for compact
@@ -72,7 +78,10 @@ impl SeenGrid {
     /// `Vec<u32>` pool so steady-state ticks make zero heap allocations.
     pub fn rebuild(&mut self, boxes: impl Iterator<Item = Aabb>) {
         #[cfg(any(test, feature = "mob-sweeps"))]
-        self.sweeps.clear();
+        {
+            self.sweeps.clear();
+            self.terrain.active = false;
+        }
         self.clear_lookup();
         for list in &mut self.lists[..self.active_lists] {
             list.clear();
