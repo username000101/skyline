@@ -152,7 +152,8 @@ fn place_contacts(game: &Game<'_>, placements: &mut [Placement]) -> Result<(), S
             p.position.x += 5.0;
         }
     }
-    for (i, row) in placements[..PROBES].chunks_exact_mut(3).enumerate() {
+    let (rows, _) = placements[..PROBES].as_chunks_mut::<3>();
+    for (i, row) in rows.iter_mut().enumerate() {
         let (x, z) = contact_row(i);
         for (p, (id, dx, dz)) in row.iter_mut().zip([
             ("minecraft:shulker", 0.5, 0.5),
@@ -190,7 +191,8 @@ impl Contacts {
     fn observe(&mut self, game: &Game<'_>, first: bool) -> Result<(), String> {
         use horizon_core::geometry::Axis;
         let probes = game.mobs.get(..PROBES).ok_or("lost contact probes")?;
-        for (i, row) in probes.chunks_exact(3).enumerate() {
+        let (rows, _) = probes.as_chunks::<3>();
+        for (i, row) in rows.iter().enumerate() {
             if row
                 .iter()
                 .enumerate()
@@ -199,7 +201,7 @@ impl Contacts {
                 return Err(format!("contact row {i} changed order"));
             }
             let edge = f64::from(contact_row(i).0);
-            let (shell, pig, stepper) = (&row[0], &row[1], &row[2]);
+            let [shell, pig, stepper] = row;
             let a = pig.bounds();
             let b = shell.bounds();
             if pig.horizontal_collision
