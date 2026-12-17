@@ -93,6 +93,12 @@ Only moves that reached scene resolution contribute to these counters.
 Original twelve-phase reports remain readable. Comparing profiles with
 different sets of timers is rejected.
 
+With `--turn-profile`, use `--descent reference` to force the original
+resolver, `--descent fast` for normal dispatch (default) or `--descent verify`
+to check every shortcut against the resolver. Verification runs are excluded
+from performance comparisons. The blocked resolution time is part of
+`MoveResolve`. See [grounded descents](descent-2360a7a.md).
+
 For chunks, the fixture uses seed 1234, center (0, 0), size 16 and warmup.
 Snapshot runs consume temporary disk space. Only hashes persist. A changed
 serialization can also change the hash. Inspect differences before attributing

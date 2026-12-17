@@ -11,8 +11,8 @@ in isolation. [Parallel creature preparation](snapshot-6fff0fd.md) reduced
 preparation time on four and eight lanes. Whole ticks were slightly slower
 on both configurations. The [ordered turn profile](turns-a4d32f4.md) ranks
 movement first. The [movement profile](movement-ba8a194.md) attributes
-54% of `do_move` to scene resolution on the flat fixture. Measure blocked
-descents separately and add solid obstacles before optimizing contact work.
+54% of `do_move` to scene resolution on the flat fixture. A [grounded
+descent shortcut](descent-2360a7a.md) reduced median fixture tick time.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
