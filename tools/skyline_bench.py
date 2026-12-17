@@ -267,16 +267,24 @@ def normalize(suite, raw, w):
                     require(type(hits) is int and hits >= 0 and (not hits or (sweeps and shared)),
                             "Invalid sweep hit count")
         scene = raw.get("scene", "flat")
-        require(scene in ("flat", "contacts"), "Unknown mob scene")
+        require(scene in MOB_SCENES, "Unknown mob scene")
         name = "mob_tick"
-        if scene == "contacts":
-            name = "mob_contacts"
+        if scene in ("contacts", "factory"):
+            name = f"mob_{scene}"
             outcomes = [(r["contacts"]["cross_chunk_stops"], r["contacts"]["cross_chunk_steps"])
                         for r in repeats]
             require(all(type(stops) is int and 0 < stops <= 48 * raw["ticks_per_repeat"]
                         and type(steps) is int and 0 < steps <= 48 for stops, steps in outcomes)
                     and len(set(outcomes)) == 1, "Missing or inconsistent cross-chunk contacts")
             signature += outcomes[0]
+        if scene == "factory":
+            keys = ("writes", "crossings", "press_stops", "press_releases")
+            cycles = [tuple(r["factory"][key] for key in keys) for r in repeats]
+            # 80 ticks, 24 moving assemblies, eight gates and five closed ticks.
+            require(all(all(type(v) is int for v in cycle)
+                        and cycle == (21840, 237, 40, 8) for cycle in cycles),
+                    "Missing or inconsistent factory motion")
+            signature += cycles[0]
         return {(name, w): [r["total_ns_per_tick"] for r in repeats]}, signature
     require(suite == "chunks" and len(raw) == 2, "Expected two chunk phases")
     for phase, count in (("proto", 256), ("decorate", 196)):
@@ -388,7 +396,8 @@ def turn_samples(report):
     return pool
 
 
-TERRAIN_MODES = ("cached", "verify", "serial", "rebuild")
+MOB_SCENES = ("flat", "contacts", "factory")
+TERRAIN_MODES = ("cached", "verify", "serial", "rebuild", "local", "local-verify")
 
 
 def show_grid(report):
@@ -450,7 +459,8 @@ def compare(base, candidate):
     before, state = analyze(base)
     after, current = analyze(candidate)
     if base["suite"] == "mobs":
-        require(all(r["records"][0]["raw"].get("terrain_motion") != "verify" for r in (base, candidate)),
+        require(all(r["records"][0]["raw"].get("terrain_motion") not in ("verify", "local-verify")
+                    for r in (base, candidate)),
                 "Verification timings are not performance samples")
     if base.get("turn_profile"):
         require(turn_samples(base).keys() == turn_samples(candidate).keys(),
@@ -483,13 +493,13 @@ def main(argv=None):
     run.add_argument("output", type=Path)
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
-    run.add_argument("--scene", choices=("flat", "contacts"), help="Mob fixture layout")
+    run.add_argument("--scene", choices=MOB_SCENES, help="Mob fixture layout")
     run.add_argument("--serial-grid", action="store_true",
                      help="Build the collision grid on the server without changing other tick phases")
     run.add_argument("--sweeps", action="store_true",
                      help="Compute motion candidates on snapshot workers when eligible")
     run.add_argument("--terrain", choices=TERRAIN_MODES,
-                     help="Ground movement with cached masks, verification or serial/parallel rebuilds")
+                     help="Ground movement with global or local invalidation, verification or rebuilds")
     run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
     run.add_argument("--descent", choices=("fast", "reference", "verify"),
                      help="Select the movement resolver in a turn profile")
@@ -530,7 +540,11 @@ def main(argv=None):
                         return 1
         if isinstance(report, dict) and report.get("suite") == "mobs":
             show_grid(report)
-        if ("mob_contacts", 1) in pool:
+        if ("mob_factory", 1) in pool:
+            factory = report["records"][0]["raw"]["repeats_detail"][0]["factory"]
+            print(f"Factory writes {factory['writes']}, crossings {factory['crossings']}, "
+                  f"press stops {factory['press_stops']}, releases {factory['press_releases']}")
+        if ("mob_contacts", 1) in pool or ("mob_factory", 1) in pool:
             counts = report["records"][0]["raw"]["repeats_detail"][0]["contacts"]
             print(f"Cross-chunk stops per repeat {counts['cross_chunk_stops']}, "
                   f"first-tick steps {counts['cross_chunk_steps']}")

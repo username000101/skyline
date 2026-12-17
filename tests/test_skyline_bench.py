@@ -33,6 +33,24 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_factory_requires_motion_and_stable_press_outcomes(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        for record in report["records"]:
+            raw = record["raw"]
+            raw["scene"] = "factory"
+            for repeat in raw["repeats_detail"]:
+                repeat["contacts"] = {"cross_chunk_stops": 3792, "cross_chunk_steps": 48}
+                repeat["factory"] = dict(writes=21840, crossings=237, press_stops=40, press_releases=8)
+        self.assertIn(("mob_factory", 2), bench.analyze(report)[0])
+        repeat["factory"]["crossings"] -= 1
+        with self.assertRaisesRegex(ValueError, "factory motion"):
+            bench.analyze(report)
+        repeat["factory"]["crossings"] += 1
+        for repeat in raw["repeats_detail"]:
+            repeat["factory"]["press_releases"] = 7
+        with self.assertRaisesRegex(ValueError, "factory motion"):
+            bench.analyze(report)
+
     def test_terrain_reports_separate_verification_and_reject_unplanned_moves(self):
         report = series("mobs", [mobs(100), mobs(100)])
         report["workers"][1] = report["records"][1]["workers"] = 4
@@ -49,6 +67,10 @@ class SkylineBenchTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             bench.show_grid(report)
         self.assertIn("verify terrain, 2 masks built, 400 moves resolved", out.getvalue())
+        with self.assertRaisesRegex(ValueError, "Verification timings"):
+            bench.compare(report, report)
+        for record in report["records"]:
+            record["raw"]["terrain_motion"] = "local-verify"
         with self.assertRaisesRegex(ValueError, "Verification timings"):
             bench.compare(report, report)
         repeat["terrain_masks"] = 0
