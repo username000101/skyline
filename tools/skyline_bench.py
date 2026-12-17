@@ -91,12 +91,15 @@ def isolated(root, workers):
     return env
 
 
-def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat"):
+def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
+             serial_grid=False):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
         if descent:
             env["MOB_TICK_BENCH_DESCENT"] = descent
+        if serial_grid:
+            env["MOB_TICK_BENCH_SERIAL_GRID"] = "1"
 
         def invoke(*args):
             return command(exe, *args, cwd=root, env=env, timeout=900)
@@ -113,6 +116,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
                    "--json", root / "mobs.json", *extra)
             raw = json.loads((root / "mobs.json").read_text(encoding="utf-8"))
             require(raw.get("scene", "flat") == scene, "Unexpected mob scene")
+            require(raw.get("serial_collision_grid", False) is serial_grid,
+                    "Requested collision grid mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
         output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
@@ -132,6 +137,7 @@ def collect(args):
     require(not args.turn_profile or suite == "mobs", "Only mobs accepts --turn-profile")
     require(not args.descent or args.turn_profile, "--descent requires --turn-profile")
     require(not args.scene or suite == "mobs", "Only mobs accepts --scene")
+    require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
     resources = args.resources.resolve()
     live = suite in ("mobs", "chunks")
     if live:
@@ -166,7 +172,8 @@ def collect(args):
         offset = i % len(workers)
         for w in workers[offset:] + workers[:offset]:
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
-            raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat")
+            raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
+                           serial_grid=args.serial_grid)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -222,6 +229,17 @@ def normalize(suite, raw, w):
                 and signature[0] and signature[1] > 0
                 and all((r["hash"], r["entities"]) == signature for r in repeats),
                 f"Mob state diverged at {w} workers")
+        if "serial_collision_grid" in raw:
+            serial = raw["serial_collision_grid"]
+            require(type(serial) is bool, "Invalid collision grid mode")
+            timings = raw.get("phases", {}).get("creature_collision_prepare", {}).get("samples_ns_per_tick")
+            require(isinstance(timings, list) and len(timings) == len(repeats)
+                    and all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in timings),
+                    "Invalid collision preparation timings")
+            for repeat in repeats:
+                shared = repeat.get("shared_collision_grids")
+                require(type(shared) is int and 0 <= shared <= raw["ticks_per_repeat"]
+                        and (not shared or (not serial and w >= 4)), "Invalid helper grid count")
         scene = raw.get("scene", "flat")
         require(scene in ("flat", "contacts"), "Unknown mob scene")
         name = "mob_tick"
@@ -268,6 +286,10 @@ def analyze(report):
         w = record["workers"]
         counts[w] += 1
         rows, state = normalize(suite, record["raw"], w)
+        if suite == "mobs":
+            require(record["raw"].get("serial_collision_grid") is
+                    report["records"][0]["raw"].get("serial_collision_grid"),
+                    "Mixed collision grid modes")
         if i == 0:
             signature = state
         require(state == signature, f"Inconsistent {suite} results at {w} workers")
@@ -334,6 +356,18 @@ def turn_samples(report):
             require(0 < total <= repeat["total_ns_per_tick"], "Invalid exclusive time sum")
             check_movement(repeat, report.get("descent"), record["raw"]["ticks_per_repeat"])
     return pool
+
+
+def show_grid(report):
+    if "serial_collision_grid" not in report["records"][0]["raw"]:
+        return
+    print("Collision grid and indexes (median us/tick, helper builds / ticks)")
+    for w in report["workers"]:
+        runs = [r["raw"] for r in report["records"] if r["workers"] == w]
+        ns = [x for run in runs for x in run["phases"]["creature_collision_prepare"]["samples_ns_per_tick"]]
+        shared = sum(t["shared_collision_grids"] for run in runs for t in run["repeats_detail"])
+        ticks = sum(run["ticks_per_repeat"] * run["repeats"] for run in runs)
+        print(f"{w:5} {median(ns) / 1000:12.3f} {shared}/{ticks}")
 
 
 def show_turns(report):
@@ -403,6 +437,8 @@ def main(argv=None):
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
     run.add_argument("--scene", choices=("flat", "contacts"), help="Mob fixture layout")
+    run.add_argument("--serial-grid", action="store_true",
+                     help="Build the collision grid on the server without changing other tick phases")
     run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
     run.add_argument("--descent", choices=("fast", "reference", "verify"),
                      help="Select the movement resolver in a turn profile")
@@ -441,6 +477,8 @@ def main(argv=None):
                     require(math.isfinite(args.fail_over) and args.fail_over >= 0, "Invalid threshold")
                     if max(deltas.values()) > args.fail_over:
                         return 1
+        if isinstance(report, dict) and report.get("suite") == "mobs":
+            show_grid(report)
         if ("mob_contacts", 1) in pool:
             counts = report["records"][0]["raw"]["repeats_detail"][0]["contacts"]
             print(f"Cross-chunk stops per repeat {counts['cross_chunk_stops']}, "

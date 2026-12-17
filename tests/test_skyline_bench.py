@@ -33,6 +33,31 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_grid_summary_validates_dispatch_and_phase_samples(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["workers"][1] = report["records"][1]["workers"] = 4
+        for record in report["records"]:
+            raw = record["raw"]
+            raw["serial_collision_grid"] = False
+            raw["phases"] = {"creature_collision_prepare": {"samples_ns_per_tick": [12000] * 5}}
+            for repeat in raw["repeats_detail"]:
+                repeat["shared_collision_grids"] = 80 if record["workers"] == 4 else 0
+        bench.analyze(report)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bench.show_grid(report)
+        self.assertIn("12.000 400/400", out.getvalue())
+        raw["serial_collision_grid"] = True
+        with self.assertRaisesRegex(ValueError, "helper grid"):
+            bench.analyze(report)
+        raw["serial_collision_grid"] = False
+        report["records"][0]["raw"]["serial_collision_grid"] = True
+        with self.assertRaisesRegex(ValueError, "Mixed collision"):
+            bench.analyze(report)
+        raw["phases"]["creature_collision_prepare"]["samples_ns_per_tick"].pop()
+        with self.assertRaisesRegex(ValueError, "preparation timings"):
+            bench.analyze(report)
+
     def test_contacts_need_stable_cross_chunk_stops_and_steps(self):
         report = series("mobs", [mobs(100), mobs(100)])
         for record in report["records"]:
