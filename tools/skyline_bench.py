@@ -92,7 +92,7 @@ def isolated(root, workers):
 
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
-             serial_grid=False, sweeps=False):
+             serial_grid=False, sweeps=False, terrain=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -102,6 +102,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_SERIAL_GRID"] = "1"
         if sweeps:
             env["MOB_TICK_BENCH_SWEEPS"] = "1"
+        if terrain:
+            env["MOB_TICK_BENCH_TERRAIN"] = terrain
 
         def invoke(*args):
             return command(exe, *args, cwd=root, env=env, timeout=900)
@@ -121,6 +123,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             require(raw.get("serial_collision_grid", False) is serial_grid,
                     "Requested collision grid mode unavailable")
             require(raw.get("parallel_sweeps", False) is sweeps, "Requested sweep mode unavailable")
+            require(raw.get("terrain_motion") == terrain, "Requested terrain mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
         output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
@@ -143,6 +146,8 @@ def collect(args):
     require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
     require(not args.sweeps or (suite == "mobs" and not args.serial_grid),
             "--sweeps requires mobs with fused grid")
+    require(not args.terrain or (suite == "mobs" and not args.serial_grid and not args.descent),
+            "--terrain requires mobs with fused grid and no descent override")
     resources = args.resources.resolve()
     live = suite in ("mobs", "chunks")
     if live:
@@ -178,7 +183,7 @@ def collect(args):
         for w in workers[offset:] + workers[:offset]:
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
             raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
-                           serial_grid=args.serial_grid, sweeps=args.sweeps)
+                           serial_grid=args.serial_grid, sweeps=args.sweeps, terrain=args.terrain)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -234,6 +239,9 @@ def normalize(suite, raw, w):
                 and signature[0] and signature[1] > 0
                 and all((r["hash"], r["entities"]) == signature for r in repeats),
                 f"Mob state diverged at {w} workers")
+        terrain = raw.get("terrain_motion")
+        require(terrain is None or (terrain in TERRAIN_MODES and raw.get("serial_collision_grid") is False),
+                "Invalid terrain mode")
         sweeps = raw.get("parallel_sweeps", False)
         require(type(sweeps) is bool and (not sweeps or raw.get("serial_collision_grid") is False),
                 "Invalid sweep mode")
@@ -249,6 +257,11 @@ def normalize(suite, raw, w):
                 shared = repeat.get("shared_collision_grids")
                 require(type(shared) is int and 0 <= shared <= raw["ticks_per_repeat"]
                         and (not shared or (not serial and w >= 4)), "Invalid helper grid count")
+                if "terrain_motion" in raw:
+                    masks, moves = repeat.get("terrain_masks"), repeat.get("terrain_moves")
+                    require(type(masks) is int and masks >= 0 and type(moves) is int and moves >= 0
+                            and (not masks or (terrain and shared)) and (not moves or masks),
+                            "Invalid terrain counters")
                 if "parallel_sweeps" in raw:
                     hits = repeat.get("sweep_hits")
                     require(type(hits) is int and hits >= 0 and (not hits or (sweeps and shared)),
@@ -300,6 +313,8 @@ def analyze(report):
         counts[w] += 1
         rows, state = normalize(suite, record["raw"], w)
         if suite == "mobs":
+            require(record["raw"].get("terrain_motion") ==
+                    report["records"][0]["raw"].get("terrain_motion"), "Mixed terrain modes")
             require(record["raw"].get("parallel_sweeps") is
                     report["records"][0]["raw"].get("parallel_sweeps"), "Mixed sweep modes")
             require(record["raw"].get("serial_collision_grid") is
@@ -373,6 +388,9 @@ def turn_samples(report):
     return pool
 
 
+TERRAIN_MODES = ("cached", "verify", "serial", "rebuild")
+
+
 def show_grid(report):
     if "serial_collision_grid" not in report["records"][0]["raw"]:
         return
@@ -389,6 +407,10 @@ def show_grid(report):
         if runs[0].get("parallel_sweeps"):
             hits = sum(t["sweep_hits"] for run in runs for t in run["repeats_detail"])
             extra = f"  {hits} planned sweeps used"
+        if mode := runs[0].get("terrain_motion"):
+            masks = sum(t["terrain_masks"] for run in runs for t in run["repeats_detail"])
+            moves = sum(t["terrain_moves"] for run in runs for t in run["repeats_detail"])
+            extra += f"  {mode} terrain, {masks} masks built, {moves} moves resolved"
         print(f"{w:5} {median(ns) / 1000:12.3f} {shared}/{ticks}{extra}")
 
 
@@ -427,6 +449,9 @@ def compare(base, candidate):
         require(base["resources_sha256"] == candidate["resources_sha256"], "Resource inputs differ")
     before, state = analyze(base)
     after, current = analyze(candidate)
+    if base["suite"] == "mobs":
+        require(all(r["records"][0]["raw"].get("terrain_motion") != "verify" for r in (base, candidate)),
+                "Verification timings are not performance samples")
     if base.get("turn_profile"):
         require(turn_samples(base).keys() == turn_samples(candidate).keys(),
                 "Incompatible turn phases")
@@ -463,6 +488,8 @@ def main(argv=None):
                      help="Build the collision grid on the server without changing other tick phases")
     run.add_argument("--sweeps", action="store_true",
                      help="Compute motion candidates on snapshot workers when eligible")
+    run.add_argument("--terrain", choices=TERRAIN_MODES,
+                     help="Ground movement with cached masks, verification or serial/parallel rebuilds")
     run.add_argument("--turn-profile", action="store_true", help="Time exclusive mob turn phases")
     run.add_argument("--descent", choices=("fast", "reference", "verify"),
                      help="Select the movement resolver in a turn profile")

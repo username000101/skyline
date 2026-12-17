@@ -33,6 +33,28 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_terrain_reports_separate_verification_and_reject_unplanned_moves(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["workers"][1] = report["records"][1]["workers"] = 4
+        for record in report["records"]:
+            raw = record["raw"]
+            raw.update(serial_collision_grid=False, terrain_motion="verify")
+            raw["phases"] = {p: {"samples_ns_per_tick": [10] * 5}
+                             for p in ("creature_snapshot", "creature_collision_prepare")}
+            for repeat in raw["repeats_detail"]:
+                repeat.update(shared_collision_grids=0, terrain_masks=0, terrain_moves=0)
+        repeat.update(shared_collision_grids=80, terrain_masks=2, terrain_moves=400)
+        bench.analyze(report)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bench.show_grid(report)
+        self.assertIn("verify terrain, 2 masks built, 400 moves resolved", out.getvalue())
+        with self.assertRaisesRegex(ValueError, "Verification timings"):
+            bench.compare(report, report)
+        repeat["terrain_masks"] = 0
+        with self.assertRaisesRegex(ValueError, "terrain counters"):
+            bench.analyze(report)
+
     def test_grid_summary_validates_dispatch_and_phase_samples(self):
         report = series("mobs", [mobs(100), mobs(100)])
         report["workers"][1] = report["records"][1]["workers"] = 4
