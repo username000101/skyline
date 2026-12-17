@@ -39,7 +39,7 @@ fn parse<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> Resul
 
 fn usage() -> &'static str {
     "usage: mob_tick_bench [--resources DIR|--resources=DIR] [DIR] [--mobs N] [--ticks N] \
-     [--repeats N] [--seed N] [--spawning on|off] [--warmup N] [--json [PATH]] [--work-dir DIR]"
+     [--repeats N] [--seed N] [--spawning on|off] [--scene flat|contacts] [--warmup N] [--json [PATH]] [--work-dir DIR]"
 }
 
 fn main() -> ExitCode {
@@ -65,6 +65,7 @@ fn real_main() -> Result<ExitCode, String> {
         "--repeats",
         "--seed",
         "--spawning",
+        "--scene",
         "--warmup",
         "--json",
         "--work-dir",
@@ -127,6 +128,11 @@ fn real_main() -> Result<ExitCode, String> {
         repeats: parse(&args, "--repeats", 15)?,
         warmup_ticks: parse(&args, "--warmup", 20)?,
         spawning,
+        contacts: match flag_value(&args, "--scene").as_deref().unwrap_or("flat") {
+            "flat" => false,
+            "contacts" => true,
+            other => return Err(format!("unknown scene {other:?}")),
+        },
     };
 
     let outcome = run(&config)?;

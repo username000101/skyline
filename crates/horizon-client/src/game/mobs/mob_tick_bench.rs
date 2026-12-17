@@ -54,6 +54,8 @@ pub struct BenchConfig {
     /// The `spawn_mobs` gamerule: natural spawning attempts on or off. The
     /// `spawn_natural` scan itself runs either way, as in vanilla.
     pub spawning: bool,
+    /// Reserve part of the population for forced contact and step probes.
+    pub contacts: bool,
 }
 
 /// The outcome of [`run`]: the report JSON and whether every repeat ended
@@ -134,6 +136,89 @@ struct Placement {
     kind: Arc<MobType>,
     position: Vec3,
     yaw: f32,
+}
+
+const CONTACT_ROWS: usize = 48;
+const PROBES: usize = CONTACT_ROWS * 3;
+
+fn contact_row(i: usize) -> (i32, i32) {
+    ((i as i32 % 6 - 3) * 16, -56 + (i as i32 / 6) * 6)
+}
+
+fn place_contacts(game: &Game<'_>, placements: &mut [Placement]) -> Result<(), String> {
+    // Keep the random crowd out of the three-block approaches at reset.
+    for p in &mut placements[PROBES..] {
+        if p.position.z < -8.0 && (p.position.x + 2.0).rem_euclid(16.0) < 5.0 {
+            p.position.x += 5.0;
+        }
+    }
+    for (i, row) in placements[..PROBES].chunks_exact_mut(3).enumerate() {
+        let (x, z) = contact_row(i);
+        for (p, (id, dx, dz)) in row.iter_mut().zip([
+            ("minecraft:shulker", 0.5, 0.5),
+            ("minecraft:pig", -0.8, 0.5),
+            ("minecraft:pig", -0.8, 2.5),
+        ]) {
+            p.kind = game
+                .res
+                .mob_types()
+                .get(id)
+                .ok_or_else(|| format!("no {id}"))?
+                .clone();
+            p.position = Vec3::new(f64::from(x) + dx, 64.0, f64::from(z) + dz);
+            p.yaw = 0.0;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Contacts {
+    stops: usize,
+    steps: usize,
+}
+
+impl Contacts {
+    fn drive(game: &mut Game<'_>) {
+        // The middle pig keeps pressing into the shell. The other pig gets
+        // one impulse at reset and must step across the boundary on tick one.
+        for m in game.mobs.iter_mut().take(PROBES).skip(1).step_by(3) {
+            m.velocity.x = 1.0;
+        }
+    }
+
+    fn observe(&mut self, game: &Game<'_>, first: bool) -> Result<(), String> {
+        use horizon_core::geometry::Axis;
+        let probes = game.mobs.get(..PROBES).ok_or("lost contact probes")?;
+        for (i, row) in probes.chunks_exact(3).enumerate() {
+            if row
+                .iter()
+                .enumerate()
+                .any(|(j, m)| m.id as usize != i * 3 + j + 1)
+            {
+                return Err(format!("contact row {i} changed order"));
+            }
+            let edge = f64::from(contact_row(i).0);
+            let (shell, pig, stepper) = (&row[0], &row[1], &row[2]);
+            let a = pig.bounds();
+            let b = shell.bounds();
+            if pig.horizontal_collision
+                && pig.position.x < edge
+                && shell.position.x >= edge
+                && (a.max(Axis::X) - b.min(Axis::X)).abs() < 1.0e-6
+                && a.min(Axis::Z) < b.max(Axis::Z)
+                && a.max(Axis::Z) > b.min(Axis::Z)
+                && a.min(Axis::Y) < b.max(Axis::Y)
+                && a.max(Axis::Y) > b.min(Axis::Y)
+            {
+                self.stops += 1;
+            }
+            if first && stepper.position.x >= edge && stepper.position.y == 64.5 {
+                self.steps += 1;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The fixed placements for one seed: land mobs scattered over the floor
@@ -256,6 +341,20 @@ fn reset_fixture(
     placements: &[Placement],
 ) -> Result<(), String> {
     build_world(game)?;
+    if config.contacts {
+        let slab = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone_slab")
+            .ok_or("missing stone slab")?;
+        for i in 0..CONTACT_ROWS {
+            let (x, z) = contact_row(i);
+            game.world
+                .set(x, 64, z + 2, slab)
+                .map_err(|e| format!("step {i}: {e}"))?;
+        }
+    }
     game.world.revision = 0;
     game.mobs.clear();
     game.dropped.clear();
@@ -306,6 +405,14 @@ fn reset_fixture(
         // Persistent, so the count a repeat ends with is the fixture's plus
         // whatever spawning added, never a despawn's draw.
         mob.persistent = true;
+        if config.contacts && index < PROBES {
+            mob.no_ai = true;
+            if index % 3 != 0 {
+                mob.behaviour.navigation_ticks = true;
+                mob.on_ground = true;
+                mob.velocity = Vec3::new(1.0, -0.08, 0.0);
+            }
+        }
         game.mobs.push(mob);
     }
     Ok(())
@@ -379,6 +486,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     if config.mobs == 0 || config.ticks == 0 || config.repeats == 0 {
         return Err("--mobs, --ticks and --repeats must be positive".into());
     }
+    if config.contacts && config.mobs < PROBES {
+        return Err(format!("contacts requires at least {PROBES} mobs"));
+    }
     std::fs::create_dir_all(&config.work_dir)
         .map_err(|e| format!("work dir {}: {e}", config.work_dir.display()))?;
     // The game over the loaded resources, built the way the `with_game` test
@@ -446,7 +556,10 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         horizon_client::save::LevelShape::OVERWORLD,
     ));
     build_world(&mut game)?;
-    let placements = placements(&game, config.seed, config.mobs)?;
+    let mut placements = placements(&game, config.seed, config.mobs)?;
+    if config.contacts {
+        place_contacts(&game, &mut placements)?;
+    }
 
     horizon_client::spans::enable(true);
     let _ = horizon_client::spans::take_raw();
@@ -454,6 +567,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     // Warm up on a fixture the measured repeats then reset away.
     reset_fixture(&mut game, config, &placements)?;
     for _ in 0..config.warmup_ticks {
+        if config.contacts {
+            Contacts::drive(&mut game);
+        }
         bench_tick(&mut game)?;
     }
     let _ = horizon_client::spans::take_raw();
@@ -474,9 +590,16 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         #[cfg(feature = "mob-turn-profile")]
         drop(horizon_client::mobs::turn_profile::take());
         let mut phase_ns: BTreeMap<&'static str, f64> = BTreeMap::new();
+        let mut contacts = Contacts::default();
         let started = Instant::now();
         for tick in 0..config.ticks {
+            if config.contacts {
+                Contacts::drive(&mut game);
+            }
             bench_tick(&mut game)?;
+            if config.contacts {
+                contacts.observe(&game, tick == 0)?;
+            }
             if trace && (tick + 1) % 10 == 0 {
                 let (hash, entities) = state_digest(&game);
                 eprintln!("repeat {repeat} tick {}: entities={entities} hash={hash}", tick + 1);
@@ -498,6 +621,12 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             "hash": hash,
             "total_ns_per_tick": total,
         }));
+        if config.contacts {
+            repeat_rows.last_mut().unwrap()["contacts"] = json!({
+                "cross_chunk_stops": contacts.stops,
+                "cross_chunk_steps": contacts.steps,
+            });
+        }
         #[cfg(feature = "mob-turn-profile")]
         {
             let row = repeat_rows.last_mut().unwrap();
@@ -534,6 +663,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     }
     let report = json!({
         "benchmark": "mob_tick_bench",
+        "scene": if config.contacts { "contacts" } else { "flat" },
         "seed": config.seed,
         "mobs": config.mobs,
         "ticks_per_repeat": config.ticks,
