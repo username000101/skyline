@@ -1481,8 +1481,10 @@ impl Game<'_> {
             let items = self.items();
             let mut climb = || climbing.extend(mobs.iter().map(|m| m.on_climbable(&w)));
             // Ladder hooks and world reads stay on the server thread. Keep the
-            // original two passes for mods and small populations.
+            // original two passes for mods and small populations. One helper
+            // cost more than it saved in the 1,500-mob benchmark.
             let shared = mobs.len() >= 512
+                && horizon_client::parallel::lanes() >= 4
                 && mod_api::__private::mods().is_empty()
                 && horizon_client::parallel::try_map_during(
                     mobs,
