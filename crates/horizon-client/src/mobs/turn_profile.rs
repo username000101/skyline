@@ -51,6 +51,7 @@ struct Profile {
     ns: [u64; PHASES.len()],
     calls: [u64; PHASES.len()],
     movement: Movement,
+    last_resolve_ns: u64,
 }
 
 /// Counts for calls that reached the scene resolver. Categories may overlap.
@@ -60,8 +61,37 @@ pub struct Movement {
     pub entity_boxes: u64,
     pub zero_input: u64,
     pub blocked_descent: u64,
+    pub blocked_resolve_ns: u64,
+    pub fast_descents: u64,
     pub horizontal_clip: u64,
     pub chunk_crossings: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DescentMode {
+    Reference,
+    Verify,
+    Fast,
+}
+
+pub fn descent_mode() -> DescentMode {
+    static MODE: std::sync::OnceLock<DescentMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(
+        || match std::env::var("MOB_TICK_BENCH_DESCENT").as_deref() {
+            Ok("reference") => DescentMode::Reference,
+            Ok("verify") => DescentMode::Verify,
+            Ok("fast") | Err(_) => DescentMode::Fast,
+            Ok(value) => panic!("unknown descent mode {value}"),
+        },
+    )
+}
+
+/// Called immediately after closing MoveResolve, before any nested movement.
+pub fn record_descent(fast: bool) {
+    PROFILE.with_borrow_mut(|p| {
+        p.movement.blocked_resolve_ns += p.last_resolve_ns;
+        p.movement.fast_descents += u64::from(fast);
+    });
 }
 
 pub fn record_move(
@@ -85,7 +115,11 @@ pub fn record_move(
 impl Profile {
     fn switch(&mut self, next: Option<Phase>, now: Instant) -> Option<Phase> {
         let previous = self.active.take().map(|(phase, start)| {
-            self.ns[phase as usize] += now.duration_since(start).as_nanos() as u64;
+            let elapsed = now.duration_since(start).as_nanos() as u64;
+            if matches!(phase, MoveResolve) {
+                self.last_resolve_ns = elapsed;
+            }
+            self.ns[phase as usize] += elapsed;
             phase
         });
         self.active = next.map(|phase| (phase, now));

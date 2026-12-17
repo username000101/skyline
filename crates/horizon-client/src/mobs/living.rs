@@ -807,6 +807,50 @@ impl Mob {
             || vehicle == Some(self.id)
             || (self.extra.mount.is_some() && vehicle == self.extra.mount)
     }
+    /// A static unit cube touching the feet clips a purely downward sweep to
+    /// zero. With no horizontal input there is no step retry. Read the live
+    /// cell every time so a removed support never survives to the next move.
+    fn resting_on_cube(&self, w: &MobWorld, bounds: Aabb, wanted: Vec3) -> bool {
+        use horizon_core::geometry::Axis;
+        if !self.on_ground
+            || wanted.x != 0.0
+            || wanted.z != 0.0
+            || !(-0.5..=-1.0e-5).contains(&wanted.y)
+            || w.mob_hooks.is_some()
+            || !mod_api::__private::mods().is_empty()
+        {
+            return false;
+        }
+        let feet = bounds.min(Axis::Y);
+        let y = feet.floor_i32();
+        if feet != f64::from(y) || y == i32::MIN {
+            return false;
+        }
+        let x = self.position.x.floor_i32();
+        let z = self.position.z.floor_i32();
+        // Require real overlap, including at a chunk edge. Another support
+        // might win the nearest-block tie, so leave that query to the caller.
+        for (axis, cell) in [(Axis::X, x), (Axis::Z, z)] {
+            let lo = f64::from(cell);
+            if bounds.max(axis).min(lo + 1.0) - bounds.min(axis).max(lo) < 1.0e-5 {
+                return false;
+            }
+        }
+        if w.border.is_some_and(|b| {
+            b.is_inside_close_to_border(
+                self.position.x,
+                self.position.z,
+                bounds.expand_towards(wanted),
+            )
+        }) {
+            return false;
+        }
+        let state = w.world.block(x, y - 1, z);
+        !w.collision.has_context_rule(state)
+            && !w.collision.reaches_out(state)
+            && matches!(w.collision.cached_shapes().cached_shape(state), Ok(Some(s)) if s.is_block())
+    }
+
     pub fn do_move(
         &mut self,
         w: &MobWorld,
@@ -860,19 +904,43 @@ impl Mob {
         let entities = self.entity_collisions(w, wanted);
         #[cfg(feature = "mob-turn-profile")]
         timing.advance(Phase::MoveResolve);
-        let moved = crate::move_gate::scene_resolve_in_border_with(
-            gate,
-            scene,
-            self.bounds(),
-            wanted,
-            step,
-            self.on_ground,
-            border,
-            &entities,
-        )
-        .unwrap_or(Vec3::ZERO);
+        let bounds = self.bounds();
         #[cfg(feature = "mob-turn-profile")]
-        timing.advance(Phase::MovePosition);
+        let mode = turn_profile::descent_mode();
+        #[cfg(feature = "mob-turn-profile")]
+        let enabled = mode != turn_profile::DescentMode::Reference;
+        #[cfg(not(feature = "mob-turn-profile"))]
+        let enabled = true;
+        let stopped = enabled && entities.is_empty() && self.resting_on_cube(w, bounds, wanted);
+        let resolve = || {
+            crate::move_gate::scene_resolve_in_border_with(
+                gate,
+                scene,
+                bounds,
+                wanted,
+                step,
+                self.on_ground,
+                border,
+                &entities,
+            )
+            .unwrap_or(Vec3::ZERO)
+        };
+        let moved = if stopped {
+            #[cfg(feature = "mob-turn-profile")]
+            if mode == turn_profile::DescentMode::Verify {
+                assert_eq!(resolve(), Vec3::ZERO, "descent mismatch at {from:?}");
+            }
+            Vec3::ZERO
+        } else {
+            resolve()
+        };
+        #[cfg(feature = "mob-turn-profile")]
+        {
+            timing.advance(Phase::MovePosition);
+            if wanted.x == 0.0 && wanted.z == 0.0 && wanted.y < 0.0 && moved == Vec3::ZERO {
+                turn_profile::record_descent(stopped);
+            }
+        }
         let length = moved.x * moved.x + moved.y * moved.y + moved.z * moved.z;
         let wanted_length = wanted.x * wanted.x + wanted.y * wanted.y + wanted.z * wanted.z;
         if length > 1.0e-7 || wanted_length - length < 1.0e-7 {
@@ -2808,6 +2876,52 @@ pub fn random_teleport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resting_descent_requires_live_full_support_and_keeps_ground_flags() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            for x in [-1, 0] {
+                world.chunks.insert(
+                    (x, 0),
+                    std::sync::Arc::new(crate::chunk::Chunk::empty(x, 0)),
+                );
+            }
+            world
+                .set(-1, 0, 0, registry.default_state("minecraft:stone").unwrap())
+                .unwrap();
+            world
+                .set(
+                    2,
+                    0,
+                    0,
+                    registry.default_state("minecraft:stone_slab").unwrap(),
+                )
+                .unwrap();
+        };
+        crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let mut level = crate::health::TestLevel::new(0);
+            let kind = std::sync::Arc::new(types.types["minecraft:zombie"].clone());
+            for (x, y, expected_y, grounded) in [
+                (-0.1, 1.0, 1.0, true),    // straddles the x=0 chunk edge
+                (0.5, 1.0, 0.875, false),  // stale ground flag over air
+                (2.5, 1.0, 0.875, false),  // half slab below the sweep
+                (-0.5, 1.0625, 1.0, true), // actual fall onto stone
+            ] {
+                let mut m = Mob::new(1, kind.clone(), Vec3::new(x, y, 0.5), 0.0);
+                m.on_ground = true;
+                m.supporting = Some([-1, 0, 0]);
+                m.velocity = Vec3::new(0.0, -0.125, 0.0);
+                m.do_move(w, &mut level.level(), &mut Vec::new(), &mut MoveGate::new());
+                assert_eq!(m.position, Vec3::new(x, expected_y, 0.5));
+                assert_eq!(
+                    (m.on_ground, m.vertical_collision_below),
+                    (grounded, grounded)
+                );
+                assert_eq!(m.supporting, grounded.then_some([-1, 0, 0]));
+            }
+        });
+    }
     /// `AgeableMob.isBaby` is `canBeABaby() && getAge() < 0`, and `Age` alone
     /// says nothing: the six ageable classes that override `canBeABaby` to
     /// false — `Frog`, `Parrot`, `ZombieNautilus`, `CamelHusk`, `Slime` and

@@ -507,6 +507,8 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
                 "entity_boxes": movement.entity_boxes,
                 "zero_input": movement.zero_input,
                 "blocked_descent": movement.blocked_descent,
+                "blocked_resolve_ns": movement.blocked_resolve_ns,
+                "fast_descents": movement.fast_descents,
                 "horizontal_clip": movement.horizontal_clip,
                 "chunk_crossings": movement.chunk_crossings,
             });
