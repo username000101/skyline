@@ -91,6 +91,8 @@ const PHASES: &[&str] = &[
     "tick_mobs",
     "tick_creature_entities",
     "creature_prepare",
+    "creature_snapshot",
+    "creature_overlap_climb",
     "creature_loop",
     "creature_retain",
     "creature_villagers",

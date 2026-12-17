@@ -1466,6 +1466,52 @@ impl Game<'_> {
         let levels = self.tickets.levels();
         move |x, z| levels.loaded_entity_ticking(x >> 4, z >> 4)
     }
+    /// Refresh climbing before the first push, including mobs that have just
+    /// spawned or moved. Workers only read the pre-turn mobs and item tables.
+    fn prepare_creature_snapshot(&mut self, uuid: Option<[i32; 4]>) -> Vec<Seen> {
+        let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
+        if self.mobs.is_empty() {
+            return snapshot;
+        }
+        let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
+        climbing.clear();
+        let parallel = {
+            let w = self.mob_world_base(&[]);
+            let mobs: &[Mob] = &self.mobs;
+            let items = self.items();
+            let mut climb = || climbing.extend(mobs.iter().map(|m| m.on_climbable(&w)));
+            // Ladder hooks and world reads stay on the server thread. Keep the
+            // original two passes for mods and small populations.
+            let shared = mobs.len() >= 512
+                && mod_api::__private::mods().is_empty()
+                && horizon_client::parallel::try_map_during(
+                    mobs,
+                    &mut snapshot,
+                    |m| seen(m, uuid, items),
+                    || horizon_client::spans::time("creature_overlap_climb", &mut climb),
+                );
+            if !shared {
+                climb();
+            }
+            shared
+        };
+        let items = world_items!(self);
+        for (i, (m, &now)) in self.mobs.iter_mut().zip(&climbing).enumerate() {
+            let changed = m.on_climbable != now;
+            m.on_climbable = now;
+            // The speculative row predates the climb check. Rebuild the entire
+            // row on a transition so pushability and any dependent fields agree.
+            if parallel && changed {
+                snapshot[i] = seen(m, uuid, items);
+            }
+        }
+        if !parallel {
+            snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, items)));
+        }
+        self.creatures.climb_buf = climbing;
+        snapshot
+    }
+
     /// The entity phase of `tick_creatures`: every mob's tick, deaths, and the
     /// projectiles and effects that follow from them.
     pub(super) fn tick_creature_entities(&mut self) -> Result<()> {
@@ -1558,23 +1604,9 @@ impl Game<'_> {
         // A cloud's mob doses go just before the first mob that joined after it
         // (`potions/cloud_tick.rs`), so the walk is in join order.
         self.order_mobs_for_cloud_doses();
-        // LivingEntity.isPushable reads onClimbable live; a mob's cached one
-        // is only refreshed by its own push step, so one that has not ticked
-        // yet (the first tick after a load, a fresh spawn) or has moved since
-        // would be pushed out of a ladder or scaffolding. Refreshed here, from
-        // where each mob stands now, before the snapshot others push it by.
-        let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
-        climbing.clear();
-        {
-            let w = self.mob_world_base(&[]);
-            climbing.extend(self.mobs.iter().map(|m| m.on_climbable(&w)));
-        }
-        for (m, &climbing) in self.mobs.iter_mut().zip(climbing.iter()) {
-            m.on_climbable = climbing;
-        }
-        self.creatures.climb_buf = climbing;
-        let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
-        snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, self.items())));
+        let mut snapshot = horizon_client::spans::time("creature_snapshot", || {
+            self.prepare_creature_snapshot(uuid)
+        });
         let mut events = std::mem::take(&mut self.creatures.event_buf);
         events.clear();
         let passenger_objects = self.retained_passenger_snapshot(uuid);

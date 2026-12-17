@@ -377,6 +377,18 @@ static PHASES: Mutex<usize> = Mutex::new(0);
 /// A tick phase's `work` on this thread and `lanes - 1` helpers, each taking the phase's parts
 /// until none is left: counted in [`PHASES`] from before its parts are queued until all have run.
 fn share_out(lanes: usize, work: &(dyn Fn() + Sync)) {
+    let pool = pool();
+    during_phase(|| {
+        pool.in_place_scope(|s| {
+            for _ in 1..lanes {
+                s.spawn(|_| work());
+            }
+            work();
+        })
+    });
+}
+
+fn during_phase(run: impl FnOnce()) {
     /// Takes the phase off [`PHASES`] however it ends, a part's panic included.
     struct Phase;
     impl Drop for Phase {
@@ -384,14 +396,48 @@ fn share_out(lanes: usize, work: &(dyn Fn() + Sync)) {
             *PHASES.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
         }
     }
-    let pool = pool();
     *PHASES.lock().unwrap_or_else(PoisonError::into_inner) += 1;
     let _phase = Phase;
-    pool.in_place_scope(|s| {
-        for _ in 1..lanes {
-            s.spawn(|_| work());
-        }
-        work();
+    run();
+}
+
+/// Fill an ordered, reusable output buffer while the caller does independent
+/// thread-local work. If helpers are unavailable neither closure runs.
+pub fn try_map_during<T: Sync, R: Send>(
+    input: &[T],
+    output: &mut Vec<R>,
+    map: impl Fn(&T) -> R + Sync + Send,
+    local: impl FnOnce(),
+) -> bool {
+    if lanes() < 2 || horizon_threads::serial_tick_all() {
+        return false;
+    }
+    let Some(pool) = try_pool() else {
+        return false;
+    };
+    map_during_on(pool, input, output, map, local);
+    true
+}
+
+fn map_during_on<T: Sync, R: Send>(
+    pool: &rayon::ThreadPool,
+    input: &[T],
+    output: &mut Vec<R>,
+    map: impl Fn(&T) -> R + Sync + Send,
+    local: impl FnOnce(),
+) {
+    use rayon::prelude::*;
+    during_phase(|| {
+        pool.in_place_scope(|scope| {
+            scope.spawn(move |_| {
+                input
+                    .par_iter()
+                    .with_min_len(128)
+                    .map(map)
+                    .collect_into_vec(output);
+            });
+            local();
+        })
     });
 }
 
@@ -680,6 +726,30 @@ pub fn par_map_on<T: Sync, R: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_keeps_input_order_and_local_work_on_the_caller() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .unwrap();
+        let caller = std::thread::current().id();
+        let input: Vec<_> = (0..1025).rev().collect();
+        let mut output = vec![0; 1100];
+        let mut local = None;
+        map_during_on(
+            &pool,
+            &input,
+            &mut output,
+            |&n| {
+                assert_ne!(std::thread::current().id(), caller);
+                n * 2
+            },
+            || local = Some(std::thread::current().id()),
+        );
+        assert_eq!(local, Some(caller));
+        assert_eq!(output, (0..=2048).rev().step_by(2).collect::<Vec<_>>());
+    }
 
     /// `HORIZON_PARALLEL_TICK` forces a mode for `0`, `1` and `verify`, and asks for Auto for
     /// `auto` instead of forcing one, so the machine still decides; anything else, and no variable,
