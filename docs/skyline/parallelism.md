@@ -28,7 +28,9 @@ The [terrain experiment](terrain-ca2dc84.md) divides immutable floor and
 clearance checks by chunk and feet height within the snapshot scope.
 Workers write separate masks. The server checks the live sweep, world
 change cursor, border and entity contacts before accepting a result.
-Any chunk mutation invalidates every mask. Only the benchmark opts in.
+The global control invalidates every mask on any chunk mutation.
+[Local mode](factory-125e441.md) checks section identity for each cached
+chunk and feet height, including mid-turn writes. Only the benchmark opts in.
 
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed

@@ -118,6 +118,15 @@ All require the fused grid. With the terrain flag omitted, the normal
 scene resolver and existing stationary descent shortcut remain active.
 Summaries count masks built and moves resolved over measured ticks.
 
+Use `--scene factory` for [moving gates, carriages and beams](factory-125e441.md).
+Compare `--serial-grid` (game order), `--terrain cached` (global invalidation)
+and `--terrain local` (section invalidation) in separate runs. Use
+`--terrain local-verify` to check every accepted displacement against the
+scene resolver. The runner excludes verification from timing comparisons.
+The factory summary includes actual block writes, assembly crossings,
+press stops and releases. The `factory_motion` span includes fixture drive
+work and is already included in the whole tick.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.
