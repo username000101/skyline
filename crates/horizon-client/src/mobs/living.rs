@@ -1004,6 +1004,8 @@ impl Mob {
     /// by that tick's drag, and the server shows the surface of one it is at the
     /// top of.
     pub fn apply_effects_from_blocks(&mut self, w: &MobWorld, events: &mut Vec<MobEvent>) {
+        #[cfg(feature = "mob-turn-profile")]
+        let _blockeffects = super::turn_profile::enter(super::turn_profile::Phase::BlockEffects);
         // Entity.isAffectedByBlocks: a mob with noPhysics (a mod's setter) takes none.
         if self.no_physics {
             return;
@@ -1802,6 +1804,8 @@ impl Mob {
         mut input: Vec3,
         events: &mut Vec<MobEvent>,
     ) {
+        #[cfg(feature = "mob-turn-profile")]
+        let _travel = super::turn_profile::enter(super::turn_profile::Phase::Travel);
         // Camel.travel: on the ground, a camel that sits or changes pose keeps
         // the vertical part of its motion and drops the horizontal input.
         if super::camel::is_camel(self.species())

@@ -120,6 +120,8 @@ mod target;
 pub mod trader;
 pub mod transport_items;
 pub mod trial_spawner;
+#[cfg(feature = "mob-turn-profile")]
+pub mod turn_profile;
 pub mod turtle;
 pub mod undead;
 pub mod vex;

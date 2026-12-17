@@ -1417,6 +1417,8 @@ pub fn finish_tick(
     was_on_fire: bool,
     events: &mut Vec<MobEvent>,
 ) -> bool {
+    #[cfg(feature = "mob-turn-profile")]
+    let _finish = super::turn_profile::enter(super::turn_profile::Phase::Finish);
     count_fall_fly_ticks(m);
     super::finalize::refresh_dirty_attributes(m); // LivingEntity.tick: refreshDirtyAttributes
     extinguish_if_wet(m, w, was_on_fire, events);
@@ -2382,6 +2384,8 @@ fn base_tick(
     level: &mut DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) -> bool {
+    #[cfg(feature = "mob-turn-profile")]
+    let _base = super::turn_profile::enter(super::turn_profile::Phase::Base);
     if m.first_tick {
         super::villager::refresh_sleeping_position(m, w);
     }
@@ -3042,6 +3046,8 @@ pub(super) fn push_entities(
     level: &mut DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) {
+    #[cfg(feature = "mob-turn-profile")]
+    let _push = super::turn_profile::enter(super::turn_profile::Phase::Push);
     m.on_climbable = on_climbable(m, w);
     if m.species() == Species::Bat {
         return;
@@ -3430,6 +3436,8 @@ pub(super) fn server_ai_step(
     events: &mut Vec<MobEvent>,
 ) {
     // A Java `int`: past `i32::MAX` it wraps, as there.
+    #[cfg(feature = "mob-turn-profile")]
+    let _serverai = super::turn_profile::enter(super::turn_profile::Phase::ServerAi);
     m.ai.no_action_time = m.ai.no_action_time.wrapping_add(1);
     // A happy ghast set up for its age (ageBoundaryReached runs at once).
     if m.species() == Species::HappyGhast {
@@ -3449,6 +3457,8 @@ pub(super) fn server_ai_step(
     let tick_count = super::dab::selector_tick(m);
     let id_based = tick_count + i64::from(m.id);
     {
+        #[cfg(feature = "mob-turn-profile")]
+        let _selectors = super::turn_profile::enter(super::turn_profile::Phase::Selectors);
         let BorrowedGoalSelectors {
             mob,
             targets,
@@ -3468,6 +3478,8 @@ pub(super) fn server_ai_step(
     let frozen = super::creaking::is_creaking(m) && !super::creaking::can_move(m);
     // The bee's navigation waits while it pollinates.
     if !frozen && !super::bee::pollinating(m) {
+        #[cfg(feature = "mob-turn-profile")]
+        let _navigation = super::turn_profile::enter(super::turn_profile::Phase::Navigation);
         m.nav_tick(w);
     }
     if super::monster_brain::has_brain(m.species()) {

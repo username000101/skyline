@@ -1,5 +1,7 @@
 //! Resumable borrowed mob-tick region; the caller owns final restoration.
 use super::*;
+#[cfg(feature = "mob-turn-profile")]
+use horizon_client::mobs::turn_profile::{self, Phase};
 /// Route each player event to the player selected when it was emitted.
 /// Untagged events go to the tick's guest binding, or to the player a goal
 /// switched to (`MobEvent::SeePlayer`) from that marker on.
@@ -298,6 +300,8 @@ impl Game<'_> {
                 // the weather, not on where in a chunk the mob is.
                 let mut cached_moon: Vec<(u16, Option<f32>)> = Vec::new();
                 while cursor < original_len {
+                    #[cfg(feature = "mob-turn-profile")]
+                    let _setup = turn_profile::enter(Phase::Setup);
                     let slot = cursor;
                     let i = match &positions {
                         None => slot,
@@ -723,6 +727,8 @@ impl Game<'_> {
                     } else {
                         super::super::tick_profile::start_mob(&mobs[i].kind, pos)
                     };
+                    #[cfg(feature = "mob-turn-profile")]
+                    let _body = turn_profile::enter(Phase::Body);
                     let run_tick = || {
                         if resuming {
                             resuming = false;
@@ -804,6 +810,8 @@ impl Game<'_> {
                             break;
                         }
                     };
+                    #[cfg(feature = "mob-turn-profile")]
+                    let _commit = turn_profile::enter(Phase::Commit);
                     super::super::tick_profile::end_mob(level_id, sampled);
                     let m = &mut mobs[i];
                     // Its `xo` (`previous`) is where its tick began, unless a teleport in the
@@ -907,6 +915,8 @@ impl Game<'_> {
                     }
                     // ServerLevel ticks entities one after another: the ones
                     // after this mob see it as it is now.
+                    #[cfg(feature = "mob-turn-profile")]
+                    let _publish = turn_profile::enter(Phase::Publish);
                     let fresh = seen(m, uuid, world_items!(self));
                     village.mark(slot, &snapshot[slot], &fresh);
                     let reclassified = snapshot[slot].species != fresh.species;

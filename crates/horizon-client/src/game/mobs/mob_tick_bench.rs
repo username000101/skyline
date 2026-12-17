@@ -471,6 +471,8 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     let trace = std::env::var_os("MOB_TICK_BENCH_TRACE").is_some();
     for repeat in 0..config.repeats {
         reset_fixture(&mut game, config, &placements)?;
+        #[cfg(feature = "mob-turn-profile")]
+        drop(horizon_client::mobs::turn_profile::take());
         let mut phase_ns: BTreeMap<&'static str, f64> = BTreeMap::new();
         let started = Instant::now();
         for tick in 0..config.ticks {
@@ -496,6 +498,16 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             "hash": hash,
             "total_ns_per_tick": total,
         }));
+        #[cfg(feature = "mob-turn-profile")]
+        {
+            let row = repeat_rows.last_mut().unwrap();
+            for (phase, ns, calls) in horizon_client::mobs::turn_profile::take() {
+                row["turn_profile"][format!("{phase:?}")] = json!({
+                    "ns_per_tick": ns as f64 / config.ticks as f64,
+                    "calls": calls,
+                });
+            }
+        }
         per_phase.get_mut("total").unwrap().push(total);
         for &phase in PHASES {
             let ns = phase_ns.get(phase).copied().unwrap_or(0.0) / config.ticks as f64;
