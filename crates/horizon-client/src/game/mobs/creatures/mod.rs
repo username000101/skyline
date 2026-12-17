@@ -1472,11 +1472,16 @@ impl Game<'_> {
     }
     /// Refresh climbing before the first push, including mobs that have just
     /// spawned or moved. Workers only read the pre-turn mobs and item tables.
-    fn prepare_creature_snapshot(&mut self, uuid: Option<[i32; 4]>) -> Vec<Seen> {
+    fn prepare_creature_snapshot(&mut self, uuid: Option<[i32; 4]>) -> (Vec<Seen>, bool) {
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
         if self.mobs.is_empty() {
-            return snapshot;
+            return (snapshot, false);
         }
+        #[cfg(feature = "mob-tick-bench")]
+        let fuse = !self.creatures.serial_collision_grid && self.mobs.len() >= 1024;
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let fuse = false;
+        let mut grid = std::mem::take(&mut self.creatures.tick_grid);
         let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
         climbing.clear();
         let parallel = {
@@ -1494,6 +1499,11 @@ impl Game<'_> {
                     mobs,
                     &mut snapshot,
                     |m| seen(m, uuid, items),
+                    |rows| {
+                        if fuse {
+                            grid.rebuild(rows.iter().map(|s| s.bounds));
+                        }
+                    },
                     || horizon_client::spans::time("creature_overlap_climb", &mut climb),
                 );
             if !shared {
@@ -1509,13 +1519,22 @@ impl Game<'_> {
             // row on a transition so pushability and any dependent fields agree.
             if parallel && changed {
                 snapshot[i] = seen(m, uuid, items);
+                if fuse {
+                    grid.update(i, snapshot[i].bounds);
+                }
             }
         }
         if !parallel {
             snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, items)));
         }
         self.creatures.climb_buf = climbing;
-        snapshot
+        self.creatures.tick_grid = grid;
+        let ready = parallel && fuse;
+        #[cfg(feature = "mob-tick-bench")]
+        if ready {
+            self.creatures.shared_collision_grids += 1;
+        }
+        (snapshot, ready)
     }
 
     /// The entity phase of `tick_creatures`: every mob's tick, deaths, and the
@@ -1610,7 +1629,7 @@ impl Game<'_> {
         // A cloud's mob doses go just before the first mob that joined after it
         // (`potions/cloud_tick.rs`), so the walk is in join order.
         self.order_mobs_for_cloud_doses();
-        let mut snapshot = horizon_client::spans::time("creature_snapshot", || {
+        let (mut snapshot, grid_ready) = horizon_client::spans::time("creature_snapshot", || {
             self.prepare_creature_snapshot(uuid)
         });
         let mut events = std::mem::take(&mut self.creatures.event_buf);
@@ -1664,6 +1683,7 @@ impl Game<'_> {
         let (lent, dispatch_panic) = self.tick_borrowed_creatures(borrowed_tick::BorrowedMobTick {
             mobs: &mut mobs,
             doses: &mut doses,
+            grid_ready,
             snapshot: &mut snapshot,
             passenger_objects: &passenger_objects,
             blocked: &blocked,

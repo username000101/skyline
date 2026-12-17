@@ -407,6 +407,7 @@ pub fn try_map_during<T: Sync, R: Send>(
     input: &[T],
     output: &mut Vec<R>,
     map: impl Fn(&T) -> R + Sync + Send,
+    finish: impl FnOnce(&[R]) + Send,
     local: impl FnOnce(),
 ) -> bool {
     if lanes() < 2 || horizon_threads::serial_tick_all() {
@@ -415,7 +416,7 @@ pub fn try_map_during<T: Sync, R: Send>(
     let Some(pool) = try_pool() else {
         return false;
     };
-    map_during_on(pool, input, output, map, local);
+    map_during_on(pool, input, output, map, finish, local);
     true
 }
 
@@ -424,6 +425,7 @@ fn map_during_on<T: Sync, R: Send>(
     input: &[T],
     output: &mut Vec<R>,
     map: impl Fn(&T) -> R + Sync + Send,
+    finish: impl FnOnce(&[R]) + Send,
     local: impl FnOnce(),
 ) {
     use rayon::prelude::*;
@@ -435,26 +437,10 @@ fn map_during_on<T: Sync, R: Send>(
                 .with_min_len(128)
                 .map(map)
                 .collect_into_vec(output);
+            finish(output);
         },
         local,
     );
-}
-
-/// Join two independent pieces of a tick before the first consumer. With
-/// sharing off or no helper available, run both on the caller in order.
-pub fn join_tick(share: bool, helper: impl FnOnce() + Send, local: impl FnOnce()) -> bool {
-    if share
-        && lanes() > 1
-        && !horizon_threads::serial_tick_all()
-        && let Some(pool) = try_pool()
-    {
-        run_during_on(pool, helper, local);
-        true
-    } else {
-        helper();
-        local();
-        false
-    }
 }
 
 fn run_during_on(pool: &rayon::ThreadPool, helper: impl FnOnce() + Send, local: impl FnOnce()) {
@@ -766,19 +752,20 @@ mod tests {
         let mut grid = SeenGrid::default();
         let mut slots = Vec::new();
         for shared in [false, true] {
-            let build = || {
+            let mut build = |rows: &[Aabb]| {
                 assert_eq!(std::thread::current().id() != caller, shared);
                 grid.rebuild(rows.iter().copied());
             };
-            let classify = || {
+            let mut classify = || {
                 assert_eq!(std::thread::current().id(), caller);
                 slots.clear();
                 slots.extend(0..rows.len() as u32);
             };
             if shared {
-                run_during_on(&pool, build, classify);
+                map_during_on(&pool, &rows, &mut Vec::new(), |&b| b, build, classify);
             } else {
-                assert!(!join_tick(false, build, classify));
+                build(&rows);
+                classify();
             }
             let sweep = bounds(15.5);
             let columns = grid.admission(sweep).unwrap();
@@ -814,6 +801,7 @@ mod tests {
                 assert_ne!(std::thread::current().id(), caller);
                 n * 2
             },
+            |_| {},
             || local = Some(std::thread::current().id()),
         );
         assert_eq!(local, Some(caller));

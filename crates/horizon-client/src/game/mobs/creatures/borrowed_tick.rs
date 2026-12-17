@@ -74,6 +74,7 @@ pub(super) struct BorrowedMobTick<'a> {
     /// The clouds' mob doses due in this pass, given before the turn of the
     /// first mob that joined after each (`potions/cloud_tick.rs`).
     pub(super) doses: &'a mut super::super::potions::CloudDoses,
+    pub(super) grid_ready: bool,
     pub(super) snapshot: &'a mut Vec<Seen>,
     pub(super) passenger_objects: &'a [Seen],
     pub(super) blocked: &'a std::collections::HashSet<u32>,
@@ -177,39 +178,21 @@ impl Game<'_> {
         let mut solid_slots = std::mem::take(&mut self.creatures.tick_solid_slots);
         solid_slots.clear();
         let mut species_slots = std::mem::take(&mut self.creatures.tick_species_slots);
-        // Only the initial immutable snapshot can be shared. Later turns
-        // update the grid immediately, and callback rebuilds stay ordered.
-        // Keep this experiment on the bench. At 1,500 mobs the join costs
-        // more than it saves, and larger scenes have mixed whole-tick results.
-        #[cfg(not(feature = "mob-tick-bench"))]
-        let share = false;
-        #[cfg(feature = "mob-tick-bench")]
-        let share = !self.creatures.serial_collision_grid
-            && original_len >= 1024
-            && horizon_client::parallel::lanes() >= 4
-            && mod_api::__private::mods().is_empty();
-        let _shared = horizon_client::spans::time("creature_collision_prepare", || {
-            horizon_client::parallel::join_tick(
-                share,
-                || grid.rebuild(snapshot.iter().map(|s| s.bounds)),
-                || {
-                    species_slots.rebuild(&snapshot);
-                    for (i, s) in snapshot.iter().enumerate() {
-                        index.entry(s.id).or_insert(i as u32);
-                        if s.may_block_mobs() {
-                            solid_slots.push(i as u32);
-                        }
-                        if s.species == horizon_client::mobs::Species::Villager {
-                            villager_slots.push(i as u32);
-                        }
-                    }
-                },
-            )
+        horizon_client::spans::time("creature_collision_prepare", || {
+            if !state.grid_ready {
+                grid.rebuild(snapshot.iter().map(|s| s.bounds));
+            }
+            species_slots.rebuild(&snapshot);
+            for (i, s) in snapshot.iter().enumerate() {
+                index.entry(s.id).or_insert(i as u32);
+                if s.may_block_mobs() {
+                    solid_slots.push(i as u32);
+                }
+                if s.species == horizon_client::mobs::Species::Villager {
+                    villager_slots.push(i as u32);
+                }
+            }
         });
-        #[cfg(feature = "mob-tick-bench")]
-        if _shared {
-            self.creatures.shared_collision_grids += 1;
-        }
         let mut cursor = 0;
         let mut resuming = false;
         // An invalid removed vehicle is retried once at this rider's own
