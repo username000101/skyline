@@ -134,7 +134,7 @@ default = ["audio", "controllers", "horizon-extras"]
 testing = []
 # The deterministic mob-tick microbenchmark harness (game/mobs/mob_tick_bench.rs):
 # off in every shipped build, on only for the mob_tick_bench example.
-mob-tick-bench = []
+mob-tick-bench = ["horizon-client-lib/mob-sweeps"]
 mob-turn-profile = ["mob-tick-bench", "horizon-client-lib/mob-turn-profile"]
 # The deterministic commands microbenchmark harness
 # (game/administration/commands_bench.rs): off in every shipped build, on

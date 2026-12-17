@@ -297,6 +297,8 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) serial_collision_grid: bool,
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) parallel_sweeps: bool,
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) shared_collision_grids: usize,
     pub(super) tick_species_slots: horizon_client::mobs::species_slots::SpeciesSlots,
     pickable_projectile_targets: Vec<(Who, Aabb)>,
@@ -1479,6 +1481,8 @@ impl Game<'_> {
         }
         #[cfg(feature = "mob-tick-bench")]
         let fuse = !self.creatures.serial_collision_grid && self.mobs.len() >= 1024;
+        #[cfg(feature = "mob-tick-bench")]
+        let sweeps = self.creatures.parallel_sweeps;
         #[cfg(not(feature = "mob-tick-bench"))]
         let fuse = false;
         let mut grid = std::mem::take(&mut self.creatures.tick_grid);
@@ -1502,6 +1506,10 @@ impl Game<'_> {
                     |rows| {
                         if fuse {
                             grid.rebuild(rows.iter().map(|s| s.bounds));
+                            #[cfg(feature = "mob-tick-bench")]
+                            if sweeps {
+                                grid.prepare_sweeps(rows);
+                            }
                         }
                     },
                     || horizon_client::spans::time("creature_overlap_climb", &mut climb),

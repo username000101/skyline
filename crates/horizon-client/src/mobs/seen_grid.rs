@@ -5,6 +5,9 @@ use crate::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Axis};
 use horizon_core::jmath::Floor;
 
+#[cfg(any(test, feature = "mob-sweeps"))]
+mod sweeps;
+
 /// Width of a grid column, in blocks. Wide enough that a push query (a mob's
 /// own box, plus the widest-box margin) touches one or two columns per axis
 /// instead of four hash lookups per axis pair, and a mid-range search stays
@@ -22,6 +25,8 @@ const DENSE_CELLS_PER_ENTRY: usize = 4;
 /// Snapshot indices by the column holding each box's minimum corner.
 #[derive(Default)]
 pub struct SeenGrid {
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(crate) sweeps: sweeps::Sweeps,
     /// List index by packed column, for spread-out snapshots.
     sparse: FxHashMap<u64, u32>,
     /// List index by flattened position in the column box, for compact
@@ -66,6 +71,8 @@ impl SeenGrid {
     /// Rebuild the grid for a new tick's boxes, reusing the cell buffers and per-cell
     /// `Vec<u32>` pool so steady-state ticks make zero heap allocations.
     pub fn rebuild(&mut self, boxes: impl Iterator<Item = Aabb>) {
+        #[cfg(any(test, feature = "mob-sweeps"))]
+        self.sweeps.clear();
         self.clear_lookup();
         for list in &mut self.lists[..self.active_lists] {
             list.clear();
@@ -263,6 +270,8 @@ impl SeenGrid {
     }
     /// Entry `i`'s box is now `b` (the mob moved or resized).
     pub fn update(&mut self, i: usize, b: Aabb) {
+        #[cfg(any(test, feature = "mob-sweeps"))]
+        self.sweeps.moved(i, b);
         self.reach = self.reach.max(width(b));
         let at = corner(b);
         let old = std::mem::replace(&mut self.cell_of[i], at);
