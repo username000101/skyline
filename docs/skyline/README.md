@@ -9,7 +9,8 @@ many-core hosts. Keep a working single-worker path.
 The [first spatial query experiment](grid-b9aa4e0.md) improved broad queries
 in isolation. [Parallel creature preparation](snapshot-6fff0fd.md) reduced
 preparation time on four and eight lanes. Whole ticks were slightly slower
-on both configurations. Profile the ordered turn loop before expanding dispatch.
+on both configurations. The [ordered turn profile](turns-a4d32f4.md) ranks
+movement first. Separate collision queries from movement resolution next.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

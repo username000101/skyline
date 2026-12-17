@@ -72,6 +72,19 @@ still visits mobs serially. The fixed fixture has 1,500 initial mobs, spawning
 off, seed 1234 and 20 warmup ticks. Its digest covers kind, rounded position
 and health. It cannot certify callback order or item ownership.
 
+For [exclusive turn timings](turns-a4d32f4.md), use a separate output file.
+
+```sh
+python3 tools/skyline_bench.py run mobs target/skyline/turns.json --turn-profile --workers 1 2 4 8 --runs 4
+python3 tools/skyline_bench.py summary target/skyline/turns.json
+```
+
+The optional `mob-turn-profile` feature includes the mob fixture. Each
+`repeats_detail` entry contains a `turn_profile` object with exclusive
+`ns_per_tick` and total `calls` over the repeat. A scope pauses the parent
+timer until it returns, including early exits. Use the plain build for
+regression numbers. Comparison requires matching instrumentation.
+
 For chunks, the fixture uses seed 1234, center (0, 0), size 16 and warmup.
 Snapshot runs consume temporary disk space. Only hashes persist. A changed
 serialization can also change the hash. Inspect differences before attributing
