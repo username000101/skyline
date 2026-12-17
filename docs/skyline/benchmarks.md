@@ -100,10 +100,14 @@ from performance comparisons. The blocked resolution time is part of
 `MoveResolve`. See [grounded descents](descent-2360a7a.md).
 
 Use `--serial-grid` to match the game's ordered grid construction. Without
-this flag, the mob benchmark tries the [helper experiment](collision-d77eaa1.md)
+this flag, the mob benchmark tries the [fused grid](sweeps-db5eac0.md)
 at 1,024 or more creatures with four or more lanes and no native mods.
-The summary reports wall time including indexing and the join, plus helper
-builds per measured tick. This switch leaves snapshot preparation unchanged.
+The summary adds snapshot and remaining index times within each repeat
+before taking the median. It also reports helper builds per measured tick.
+Use `--sweeps` with the fused grid and `--scene contacts` to precompute
+motion candidates. The hit count measures uses of a valid candidate mask,
+including empty masks. It does not count physical impacts. Old grid reports
+now show the combined timing too. The original grid-only span remains in JSON.
 
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end

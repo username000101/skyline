@@ -18,6 +18,9 @@ half-block steps across chunk boundaries. [Solid slot filtering](solid-0e4cce5.m
 uses the current grid before reading distant snapshot entries.
 The [collision grid experiment](collision-d77eaa1.md) stays in the benchmark.
 It slowed preparation at 1,500 mobs and gave mixed tick times at 6,000.
+[Fusing the grid with the snapshot and planning movement sweeps](sweeps-db5eac0.md)
+preserved fixture outcomes. Neither trial consistently improved whole ticks.
+Both remain confined to the benchmark.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

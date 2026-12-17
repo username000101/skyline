@@ -16,11 +16,13 @@ As of [6fff0fd](snapshot-6fff0fd.md), the server can check climbing while
 tick helpers build the initial ordered snapshot. All writes and repairs
 finish before the cursor starts. The turn dependencies below still apply.
 
-The [grid experiment](collision-d77eaa1.md) adds a second join after snapshot
-repair in benchmark builds. A helper builds the spatial grid while the server
-indexes IDs, species, solid slots and villagers. Both read the same snapshot.
-The game keeps these operations on the server. In either mode, turns see
-immediate grid updates and callback repairs remain ordered.
+The [first grid experiment](collision-d77eaa1.md) used a second join.
+The [current benchmark](sweeps-db5eac0.md) builds the grid on a snapshot
+worker after the ordered collection finishes, in the same scope as climbing.
+The caller repairs changed slots and builds the remaining indexes. Optional
+movement sweeps use conservative candidate sets. The game still builds
+the grid on the server. Turns see immediate grid updates and callback
+repairs remain ordered.
 
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
