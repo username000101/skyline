@@ -21,6 +21,9 @@ It slowed preparation at 1,500 mobs and gave mixed tick times at 6,000.
 [Fusing the grid with the snapshot and planning movement sweeps](sweeps-db5eac0.md)
 preserved fixture outcomes. Neither trial consistently improved whole ticks.
 Both remain confined to the benchmark.
+[Parallel terrain checks for grounded movement](terrain-ca2dc84.md) reduced
+median whole ticks by 1.96–5.08% against the server-grid control on two
+static fixtures. Test frequent block edits before considering game use.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

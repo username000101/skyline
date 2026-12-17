@@ -24,6 +24,12 @@ movement sweeps use conservative candidate sets. The game still builds
 the grid on the server. Turns see immediate grid updates and callback
 repairs remain ordered.
 
+The [terrain experiment](terrain-ca2dc84.md) divides immutable floor and
+clearance checks by chunk and feet height within the snapshot scope.
+Workers write separate masks. The server checks the live sweep, world
+change cursor, border and entity contacts before accepting a result.
+Any chunk mutation invalidates every mask. Only the benchmark opts in.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items

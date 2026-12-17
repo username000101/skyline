@@ -109,6 +109,15 @@ motion candidates. The hit count measures uses of a valid candidate mask,
 including empty masks. It does not count physical impacts. Old grid reports
 now show the combined timing too. The original grid-only span remains in JSON.
 
+Use [`--terrain cached`](terrain-ca2dc84.md) to prepare ground movement
+masks on snapshot workers. `--terrain verify` runs the scene resolver on
+every accepted move and rejects mismatches. Verification samples cannot
+enter timing comparisons. `--terrain serial` and `--terrain rebuild`
+recompute the same masks every tick on one worker or the tick pool.
+All require the fused grid. With the terrain flag omitted, the normal
+scene resolver and existing stationary descent shortcut remain active.
+Summaries count masks built and moves resolved over measured ticks.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.
