@@ -12,6 +12,10 @@ It walks a cursor in snapshot order, publishes each changed entry and updates
 the spatial index before later turns. It can pause for callbacks and rebuild
 views. Worker settings do not dispatch these turns to independent groups.
 
+As of [6fff0fd](snapshot-6fff0fd.md), the server can check climbing while
+tick helpers build the initial ordered snapshot. All writes and repairs
+finish before the cursor starts. The turn dependencies below still apply.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items

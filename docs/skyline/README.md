@@ -7,13 +7,14 @@ many-core hosts. Keep a working single-worker path.
 
 **Status** — Phase 1 has [resource-backed baselines for mobs and chunks](baseline-e81326b.md).
 The [first spatial query experiment](grid-b9aa4e0.md) improved broad queries
-in isolation. A repeatable whole-tick speedup remains open.
+in isolation. [Parallel creature preparation](snapshot-6fff0fd.md) reduced
+preparation time on four and eight lanes. Whole ticks were slightly slower
+on both configurations. Profile the ordered turn loop before expanding dispatch.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
 The [scaling probe](scaling.md) and scheduled tick queue run without local game
-data. Full-world profiling and ranking of end-to-end costs remain open before
-runtime changes.
+data. Full-world profiling and ranking of end-to-end costs remain open.
 The [Horizon file map](../architecture.md) describes the inherited code.
 The designs below are proposals unless identified as decisions.
 
