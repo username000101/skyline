@@ -13,9 +13,9 @@ on both configurations. The [ordered turn profile](turns-a4d32f4.md) ranks
 movement first. The [movement profile](movement-ba8a194.md) attributes
 54% of `do_move` to scene resolution on the flat fixture. A [grounded
 descent shortcut](descent-2360a7a.md) reduced median fixture tick time.
-The [contact fixture](contacts-c534ac4.md) now checks solid collisions and
-half-block steps across chunk boundaries. Test spatial filtering against
-the current solid slot list before distributing movement work.
+The [contact fixture](contacts-c534ac4.md) checks solid collisions and
+half-block steps across chunk boundaries. [Solid slot filtering](solid-0e4cce5.md)
+uses the current grid before reading distant snapshot entries.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
