@@ -95,6 +95,7 @@ const PHASES: &[&str] = &[
     "creature_prepare",
     "creature_snapshot",
     "creature_overlap_climb",
+    "creature_collision_prepare",
     "creature_loop",
     "creature_retain",
     "creature_villagers",
@@ -362,6 +363,7 @@ fn reset_fixture(
     game.dropped.clear();
     game.orbs.clear();
     game.creatures = Default::default();
+    game.creatures.serial_collision_grid = std::env::var_os("MOB_TICK_BENCH_SERIAL_GRID").is_some();
     game.died.clear();
     game.last_hurt_by_player.clear();
     game.lead_killers.clear();
@@ -622,6 +624,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             "entities": entities,
             "hash": hash,
             "total_ns_per_tick": total,
+            "shared_collision_grids": game.creatures.shared_collision_grids,
         }));
         if config.contacts {
             repeat_rows.last_mut().unwrap()["contacts"] = json!({
@@ -666,6 +669,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     let report = json!({
         "benchmark": "mob_tick_bench",
         "scene": if config.contacts { "contacts" } else { "flat" },
+        "serial_collision_grid": game.creatures.serial_collision_grid,
         "seed": config.seed,
         "mobs": config.mobs,
         "ticks_per_repeat": config.ticks,

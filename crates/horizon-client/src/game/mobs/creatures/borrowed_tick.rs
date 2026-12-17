@@ -164,7 +164,6 @@ impl Game<'_> {
         keep.clear();
         keep.resize(original_len, true);
         let mut grid = std::mem::take(&mut self.creatures.tick_grid);
-        grid.rebuild(snapshot.iter().map(|s| s.bounds));
         // Snapshot slots stay stable even if a full-host listener removes an
         // earlier row or adds a new one. Only that rare boundary needs a map
         // from stable identities to the owning list's current positions.
@@ -178,15 +177,34 @@ impl Game<'_> {
         let mut solid_slots = std::mem::take(&mut self.creatures.tick_solid_slots);
         solid_slots.clear();
         let mut species_slots = std::mem::take(&mut self.creatures.tick_species_slots);
-        species_slots.rebuild(&snapshot);
-        for (i, s) in snapshot.iter().enumerate() {
-            index.entry(s.id).or_insert(i as u32);
-            if s.may_block_mobs() {
-                solid_slots.push(i as u32);
-            }
-            if s.species == horizon_client::mobs::Species::Villager {
-                villager_slots.push(i as u32);
-            }
+        // Only the initial immutable snapshot can be shared. Later turns
+        // update the grid immediately, and callback rebuilds stay ordered.
+        let share = original_len >= 1024
+            && horizon_client::parallel::lanes() >= 4
+            && mod_api::__private::mods().is_empty();
+        #[cfg(feature = "mob-tick-bench")]
+        let share = share && !self.creatures.serial_collision_grid;
+        let _shared = horizon_client::spans::time("creature_collision_prepare", || {
+            horizon_client::parallel::join_tick(
+                share,
+                || grid.rebuild(snapshot.iter().map(|s| s.bounds)),
+                || {
+                    species_slots.rebuild(&snapshot);
+                    for (i, s) in snapshot.iter().enumerate() {
+                        index.entry(s.id).or_insert(i as u32);
+                        if s.may_block_mobs() {
+                            solid_slots.push(i as u32);
+                        }
+                        if s.species == horizon_client::mobs::Species::Villager {
+                            villager_slots.push(i as u32);
+                        }
+                    }
+                },
+            )
+        });
+        #[cfg(feature = "mob-tick-bench")]
+        if _shared {
+            self.creatures.shared_collision_grids += 1;
         }
         let mut cursor = 0;
         let mut resuming = false;

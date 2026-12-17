@@ -294,6 +294,10 @@ pub(super) struct Creatures {
     pub(super) tick_index: horizon_client::fast_hash::FxHashMap<u32, u32>,
     pub(super) tick_villager_slots: Vec<u32>,
     pub(super) tick_solid_slots: Vec<u32>,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) serial_collision_grid: bool,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) shared_collision_grids: usize,
     pub(super) tick_species_slots: horizon_client::mobs::species_slots::SpeciesSlots,
     pickable_projectile_targets: Vec<(Who, Aabb)>,
     pending: std::collections::HashMap<&'static str, PendingMobBatch>,

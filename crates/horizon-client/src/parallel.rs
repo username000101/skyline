@@ -427,15 +427,40 @@ fn map_during_on<T: Sync, R: Send>(
     local: impl FnOnce(),
 ) {
     use rayon::prelude::*;
+    run_during_on(
+        pool,
+        move || {
+            input
+                .par_iter()
+                .with_min_len(128)
+                .map(map)
+                .collect_into_vec(output);
+        },
+        local,
+    );
+}
+
+/// Join two independent pieces of a tick before the first consumer. With
+/// sharing off or no helper available, run both on the caller in order.
+pub fn join_tick(share: bool, helper: impl FnOnce() + Send, local: impl FnOnce()) -> bool {
+    if share
+        && lanes() > 1
+        && !horizon_threads::serial_tick_all()
+        && let Some(pool) = try_pool()
+    {
+        run_during_on(pool, helper, local);
+        true
+    } else {
+        helper();
+        local();
+        false
+    }
+}
+
+fn run_during_on(pool: &rayon::ThreadPool, helper: impl FnOnce() + Send, local: impl FnOnce()) {
     during_phase(|| {
         pool.in_place_scope(|scope| {
-            scope.spawn(move |_| {
-                input
-                    .par_iter()
-                    .with_min_len(128)
-                    .map(map)
-                    .collect_into_vec(output);
-            });
+            scope.spawn(move |_| helper());
             local();
         })
     });
@@ -726,6 +751,50 @@ pub fn par_map_on<T: Sync, R: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joined_grid_is_ready_in_snapshot_order_before_the_first_turn() {
+        use crate::mobs::seen_grid::SeenGrid;
+        use horizon_core::geometry::{Aabb, Vec3};
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let bounds = |x| Aabb::new(Vec3::new(x, 64.0, 0.0), Vec3::new(x + 1.0, 65.0, 1.0));
+        let rows = [bounds(16.0), bounds(-48.0), bounds(15.0), bounds(80.0)];
+        let caller = std::thread::current().id();
+        let mut grid = SeenGrid::default();
+        let mut slots = Vec::new();
+        for shared in [false, true] {
+            let build = || {
+                assert_eq!(std::thread::current().id() != caller, shared);
+                grid.rebuild(rows.iter().copied());
+            };
+            let classify = || {
+                assert_eq!(std::thread::current().id(), caller);
+                slots.clear();
+                slots.extend(0..rows.len() as u32);
+            };
+            if shared {
+                run_during_on(&pool, build, classify);
+            } else {
+                assert!(!join_tick(false, build, classify));
+            }
+            let sweep = bounds(15.5);
+            let columns = grid.admission(sweep).unwrap();
+            let hits = |grid: &SeenGrid| {
+                slots
+                    .iter()
+                    .copied()
+                    .filter(|&i| grid.in_columns(i, columns))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(hits(&grid), [0, 2]);
+            grid.update(0, bounds(80.0));
+            grid.update(1, bounds(16.0));
+            assert_eq!(hits(&grid), [1, 2]);
+        }
+    }
 
     #[test]
     fn snapshot_keeps_input_order_and_local_work_on_the_caller() {
