@@ -265,6 +265,29 @@ def analyze(report):
     return pool, signature
 
 
+MOVE_STAGES = ("MoveEntities", "MoveResolve", "MovePosition", "MoveSupport", "MoveFinish")
+MOVE_COUNTS = ("empty_entities", "zero_input", "blocked_descent", "horizontal_clip", "chunk_crossings")
+
+
+def check_movement(repeat):
+    profile = repeat["turn_profile"]
+    if "movement" not in repeat and not any(k.startswith("Move") for k in profile):
+        return  # Original twelve-phase profiles.
+    require("movement" in repeat and all(k in profile for k in ("MoveSetup", *MOVE_STAGES)),
+            "Incomplete movement profile")
+    counts = repeat["movement"]
+    calls = profile["MoveResolve"]["calls"]
+    require(profile["MoveSetup"]["calls"] >= calls
+            and all(profile[k]["calls"] == calls for k in MOVE_STAGES), "Inconsistent move stages")
+    require(all(type(counts[k]) is int and 0 <= counts[k] <= calls for k in MOVE_COUNTS)
+            and counts["zero_input"] + counts["blocked_descent"] <= calls,
+            "Invalid movement counters")
+    boxes = counts["entity_boxes"]
+    nonempty = calls - counts["empty_entities"]
+    require(type(boxes) is int and boxes >= nonempty and (nonempty or boxes == 0),
+            "Invalid movement box count")
+
+
 def turn_samples(report):
     """Pool per-repeat exclusive times separately from uninstrumented workloads."""
     pool = {}
@@ -284,6 +307,7 @@ def turn_samples(report):
                 pool.setdefault((w, phase), []).append(ns)
                 total += ns
             require(0 < total <= repeat["total_ns_per_tick"], "Invalid exclusive time sum")
+            check_movement(repeat)
     return pool
 
 
@@ -294,6 +318,16 @@ def show_turns(report):
         rows = [(median(values), phase) for (worker, phase), values in samples.items() if worker == w]
         for ns, phase in sorted(rows, reverse=True):
             print(f"{phase:<20} {w:5} {ns / 1000:12.3f}")
+        if (w, "MoveResolve") in samples:
+            repeats = [r for record in report["records"] if record["workers"] == w
+                       for r in record["raw"]["repeats_detail"]]
+            totals = [sum(r["turn_profile"][phase]["ns_per_tick"]
+                          for phase in ("MoveSetup", *MOVE_STAGES)) for r in repeats]
+            print(f"  do_move median {median(totals) / 1000:.3f} us/tick")
+            calls = sum(r["turn_profile"]["MoveResolve"]["calls"] for r in repeats)
+            print(f"  resolved moves across repeats {calls}")
+            for key in (*MOVE_COUNTS, "entity_boxes"):
+                print(f"  {key} {sum(r['movement'][key] for r in repeats)}")
 
 
 def compare(base, candidate):
@@ -305,6 +339,9 @@ def compare(base, candidate):
         require(base["resources_sha256"] == candidate["resources_sha256"], "Resource inputs differ")
     before, state = analyze(base)
     after, current = analyze(candidate)
+    if base.get("turn_profile"):
+        require(turn_samples(base).keys() == turn_samples(candidate).keys(),
+                "Incompatible turn phases")
     require(state == current and before.keys() == after.keys(), "Workload or result changed")
     changes = {}
     for key, samples in before.items():

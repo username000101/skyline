@@ -33,6 +33,42 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_move_summary_uses_paired_stages_and_checks_box_counts(self):
+        report = series("mobs", [mobs(10000), mobs(10000)])
+        report["turn_profile"] = True
+        for record in report["records"]:
+            for i, repeat in enumerate(record["raw"]["repeats_detail"]):
+                repeat["turn_profile"] = {
+                    "Setup": {"ns_per_tick": 40, "calls": 5},
+                    "MoveSetup": {"ns_per_tick": 100, "calls": 5},
+                    "MoveEntities": {"ns_per_tick": 100 if i < 3 else 900, "calls": 4},
+                    "MoveResolve": {"ns_per_tick": 900 if i < 2 else 100, "calls": 4},
+                    "MovePosition": {"ns_per_tick": 100, "calls": 4},
+                    "MoveSupport": {"ns_per_tick": 100, "calls": 4},
+                    "MoveFinish": {"ns_per_tick": 100, "calls": 4},
+                }
+                repeat["movement"] = dict(empty_entities=3, entity_boxes=2, zero_input=0,
+                                          blocked_descent=1, horizontal_clip=0, chunk_crossings=1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bench.show_turns(report)
+        self.assertIn("do_move median 1.400 us/tick", out.getvalue())
+        self.assertIn("chunk_crossings 5", out.getvalue())
+        repeat["movement"]["empty_entities"] = 4
+        with self.assertRaisesRegex(ValueError, "box count"):
+            bench.analyze(report)
+
+    def test_turn_comparison_rejects_different_timers(self):
+        reports = [series("mobs", [mobs(100), mobs(100)]) for _ in range(2)]
+        for report, key in zip(reports, ("Travel", "Body")):
+            report["turn_profile"] = True
+            for record in report["records"]:
+                for repeat in record["raw"]["repeats_detail"]:
+                    repeat["turn_profile"] = {
+                        phase: {"ns_per_tick": 30, "calls": 4} for phase in ("Setup", key)}
+        with self.assertRaisesRegex(ValueError, "turn phases"):
+            bench.compare(*reports)
+
     def test_turn_timing_is_exclusive_and_separate_from_plain_ticks(self):
         baseline = series("mobs", [mobs(100), mobs(90)])
         report = series("mobs", [mobs(120), mobs(110)])
