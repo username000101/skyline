@@ -99,6 +99,16 @@ to check every shortcut against the resolver. Verification runs are excluded
 from performance comparisons. The blocked resolution time is part of
 `MoveResolve`. See [grounded descents](descent-2360a7a.md).
 
+Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
+The default scene remains `flat`. Comparisons require matching scenes, end
+states and contact counts. Only the profiler accepts `--descent`.
+
+```sh
+python3 tools/skyline_bench.py run mobs target/skyline/contact-control.json --scene contacts --turn-profile --descent reference --workers 1 2 4 8
+python3 tools/skyline_bench.py run mobs target/skyline/contact-fast.json --scene contacts --turn-profile --descent fast --workers 1 2 4 8
+python3 tools/skyline_bench.py compare target/skyline/contact-control.json target/skyline/contact-fast.json
+```
+
 For chunks, the fixture uses seed 1234, center (0, 0), size 16 and warmup.
 Snapshot runs consume temporary disk space. Only hashes persist. A changed
 serialization can also change the hash. Inspect differences before attributing
