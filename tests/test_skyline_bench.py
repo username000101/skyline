@@ -39,14 +39,17 @@ class SkylineBenchTests(unittest.TestCase):
         for record in report["records"]:
             raw = record["raw"]
             raw["serial_collision_grid"] = False
-            raw["phases"] = {"creature_collision_prepare": {"samples_ns_per_tick": [12000] * 5}}
+            raw["phases"] = {
+                "creature_collision_prepare": {"samples_ns_per_tick": [12000, 12000, 1000, 1000, 1000]},
+                "creature_snapshot": {"samples_ns_per_tick": [2000, 2000, 13000, 2000, 2000]},
+            }
             for repeat in raw["repeats_detail"]:
                 repeat["shared_collision_grids"] = 80 if record["workers"] == 4 else 0
         bench.analyze(report)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             bench.show_grid(report)
-        self.assertIn("12.000 400/400", out.getvalue())
+        self.assertIn("14.000 400/400", out.getvalue())
         raw["serial_collision_grid"] = True
         with self.assertRaisesRegex(ValueError, "helper grid"):
             bench.analyze(report)

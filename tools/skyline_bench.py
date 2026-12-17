@@ -232,10 +232,11 @@ def normalize(suite, raw, w):
         if "serial_collision_grid" in raw:
             serial = raw["serial_collision_grid"]
             require(type(serial) is bool, "Invalid collision grid mode")
-            timings = raw.get("phases", {}).get("creature_collision_prepare", {}).get("samples_ns_per_tick")
-            require(isinstance(timings, list) and len(timings) == len(repeats)
-                    and all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in timings),
-                    "Invalid collision preparation timings")
+            for phase in ("creature_snapshot", "creature_collision_prepare"):
+                timings = raw.get("phases", {}).get(phase, {}).get("samples_ns_per_tick")
+                require(isinstance(timings, list) and len(timings) == len(repeats)
+                        and all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in timings),
+                        "Invalid collision preparation timings")
             for repeat in repeats:
                 shared = repeat.get("shared_collision_grids")
                 require(type(shared) is int and 0 <= shared <= raw["ticks_per_repeat"]
@@ -361,10 +362,13 @@ def turn_samples(report):
 def show_grid(report):
     if "serial_collision_grid" not in report["records"][0]["raw"]:
         return
-    print("Collision grid and indexes (median us/tick, helper builds / ticks)")
+    print("Snapshot, collision grid and indexes (median us/tick, helper builds / ticks)")
     for w in report["workers"]:
         runs = [r["raw"] for r in report["records"] if r["workers"] == w]
-        ns = [x for run in runs for x in run["phases"]["creature_collision_prepare"]["samples_ns_per_tick"]]
+        # The grid can be inside either span. Pair repeats before taking the median.
+        ns = [a + b for run in runs for a, b in zip(
+            run["phases"]["creature_snapshot"]["samples_ns_per_tick"],
+            run["phases"]["creature_collision_prepare"]["samples_ns_per_tick"], strict=True)]
         shared = sum(t["shared_collision_grids"] for run in runs for t in run["repeats_detail"])
         ticks = sum(run["ticks_per_repeat"] * run["repeats"] for run in runs)
         print(f"{w:5} {median(ns) / 1000:12.3f} {shared}/{ticks}")
