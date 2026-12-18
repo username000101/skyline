@@ -1,4 +1,4 @@
-//! Speculate only on ground searches for a known mob target. The AI cursor
+//! Speculate only on ground pursuits and navigation refreshes. The AI cursor
 //! still requests a path and applies all navigation side effects in order.
 use super::*;
 use crate::fast_hash::FxHashMap;
@@ -11,7 +11,12 @@ pub enum PathMode {
     Serial,
     Parallel,
     Verify,
+    Refresh,
+    RefreshSerial,
+    RefreshVerify,
 }
+
+type BlockWrite = ((i32, i32, i32), u32, u32);
 
 #[derive(Clone, Copy)]
 pub struct PathInputs<'a> {
@@ -19,6 +24,7 @@ pub struct PathInputs<'a> {
     catalog: &'a std::sync::Arc<horizon_world::attributes::entity::Catalog>,
     difficulty: u8,
     now: i64,
+    writes: &'a [BlockWrite],
     cursor: (u64, u64),
 }
 
@@ -30,8 +36,54 @@ impl<'a> MobWorld<'a> {
             catalog: self.attributes,
             difficulty: self.difficulty.id,
             now: self.game_time,
+            writes: self.world.path_writes.as_deref().unwrap_or_default(),
             cursor: self.world.chunks.touch_cursor(),
         })
+    }
+}
+
+enum Destination {
+    Pursue(u32),
+    Refresh([i32; 3]),
+}
+
+impl PathInputs<'_> {
+    fn predict(&self, m: &Mob, refresh: bool) -> Option<Destination> {
+        let nav = &m.ai.nav;
+        if m.extra.mount.is_some()
+            || m.ai.navigation_redirect.is_some()
+            || nav.evaluator() != Evaluator::Walk
+            || !m.can_update_path()
+        {
+            return None;
+        }
+        // Selectors run before navigation, and may replace even an active path.
+        if let Some(Who::Mob(id)) = m.ai.target
+            && (refresh || (m.on_ground && nav.is_done()))
+            && (super::super::dab::selector_tick(m) + 1 + i64::from(m.id)) % 2 == 0
+            && m.ai.goals.may_start_pursuit(self.now)
+        {
+            return Some(Destination::Pursue(id));
+        }
+        if !refresh
+            || nav.reach_range != 0
+            || self.now.saturating_sub(nav.time_last_recompute) <= 20
+        {
+            return None;
+        }
+        let goal = nav.target_pos?;
+        // Raw writes are only a prediction. The server still tests collision
+        // changes, including writes made while the tick is in progress.
+        let changed = || {
+            !nav.is_done()
+                && self
+                    .writes
+                    .iter()
+                    .take(512)
+                    .any(|&((x, y, z), _, _)| m.should_recompute_path([x, y, z]))
+        };
+        (nav.pending_recompute || nav.delayed_recompute || changed())
+            .then_some(Destination::Refresh(goal))
     }
 }
 
@@ -106,39 +158,46 @@ impl SeenGrid {
         let routes = &mut self.routes;
         routes.clear();
         routes.cursor = input.cursor;
-        routes.verify = mode == PathMode::Verify;
-        // Limit wasted work when just a few selectors may start pursuit.
-        let candidates: Vec<_> = mobs
-            .iter()
-            .filter_map(|m| {
-                let Who::Mob(id) = m.ai.target? else {
-                    return None;
-                };
-                if !m.on_ground
-                    || !m.ai.nav.is_done()
-                    || m.ai.nav.evaluator() != Evaluator::Walk
-                    || m.extra.mount.is_some()
-                    || m.ai.navigation_redirect.is_some()
-                    || (super::super::dab::selector_tick(m) + 1 + i64::from(m.id)) % 2 != 0
-                    || !m.ai.goals.may_start_pursuit(input.now)
-                {
-                    return None;
-                }
-                Some((m, id))
-            })
-            .take(1024)
-            .collect();
+        routes.verify = matches!(mode, PathMode::Verify | PathMode::RefreshVerify);
+        let serial = matches!(mode, PathMode::Serial | PathMode::RefreshSerial);
+        let refresh = matches!(
+            mode,
+            PathMode::Refresh | PathMode::RefreshSerial | PathMode::RefreshVerify
+        );
+        let predict = |m: &Mob| input.predict(m, refresh);
+        let candidates: Vec<_> = if refresh && !serial {
+            mobs.par_iter()
+                .with_min_len(256)
+                .enumerate()
+                .filter_map(|(i, m)| predict(m).map(|d| (i, d)))
+                .collect()
+        } else {
+            mobs.iter()
+                .enumerate()
+                .filter_map(|(i, m)| predict(m).map(|d| (i, d)))
+                .take(1024)
+                .collect()
+        };
         if candidates.len() < 32 {
             return;
         }
-        let positions: FxHashMap<_, _> = rows
+        let mut positions = FxHashMap::default();
+        if candidates
             .iter()
-            .filter(|s| s.alive)
-            .map(|s| (s.id, s.position))
-            .collect();
-        for (m, id) in candidates {
-            let Some(p) = positions.get(&id) else {
-                continue;
+            .any(|(_, d)| matches!(d, Destination::Pursue(_)))
+        {
+            positions.extend(rows.iter().filter(|s| s.alive).map(|s| (s.id, s.position)));
+        }
+        for (i, destination) in candidates.into_iter().take(1024) {
+            let m = &mobs[i];
+            let goal = match destination {
+                Destination::Pursue(id) => {
+                    let Some(p) = positions.get(&id) else {
+                        continue;
+                    };
+                    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+                }
+                Destination::Refresh(p) => p,
             };
             let nav = &m.ai.nav;
             let budget = (nav.max_visited_nodes as f32 * nav.max_visited_multiplier) as i32;
@@ -148,7 +207,7 @@ impl SeenGrid {
             routes.slots.insert(m.id, routes.requests.len());
             routes.requests.push(Request {
                 body: m.path_mob(input.catalog, input.difficulty),
-                goal: [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32],
+                goal,
                 budget,
                 limit: m.max_path_length(),
                 horizontal: nav.horizontal_step_cost,
@@ -160,7 +219,7 @@ impl SeenGrid {
                 .horizontal_step_cost(r.horizontal)
                 .find(&[r.goal], r.limit, 0, r.budget);
         };
-        if mode == PathMode::Serial {
+        if serial {
             routes.requests.iter_mut().for_each(solve);
         } else {
             routes
@@ -176,6 +235,62 @@ impl SeenGrid {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn delayed_navigation_refresh_waits_and_crosses_chunk_boundary() {
+        crate::mobs::world::with_test_world(&[], |w, types| {
+            let block = |name| w.registry.default_state(name).unwrap();
+            let mut world = crate::world::World::new(block("minecraft:air"), 0);
+            for x in [-1, 0] {
+                world
+                    .chunks
+                    .insert((x, 0), Arc::new(crate::chunk::Chunk::empty(x, 0)));
+            }
+            for x in -3..=3 {
+                world.set(x, 63, 1, block("minecraft:stone")).unwrap();
+            }
+            let kind = Arc::new(types.types["minecraft:pig"].clone());
+            let goal = [2, 64, 1];
+            let mut mobs: Vec<_> = (1..=64)
+                .map(|id| {
+                    let mut m = Mob::new(id, kind.clone(), Vec3::new(-1.5, 64.0, 1.5), 0.0);
+                    m.on_ground = true;
+                    m.ai.nav.delayed_recompute = true;
+                    m.ai.nav.target_pos = Some(goal);
+                    m
+                })
+                .collect();
+            let mut grid = SeenGrid::default();
+            for tick in [20, 21] {
+                let view = MobWorld {
+                    world: &world,
+                    game_time: tick,
+                    ..w.clone()
+                };
+                grid.prepare_paths(
+                    &mobs,
+                    &[],
+                    view.path_inputs().unwrap(),
+                    PathMode::RefreshVerify,
+                );
+                let live = MobWorld {
+                    others_grid: Some(&grid),
+                    ..view
+                };
+                mobs[0].nav_tick(&live);
+                let nav = &mobs[0].ai.nav;
+                if tick == 20 {
+                    assert!(nav.path.is_none() && nav.delayed_recompute);
+                    assert_eq!(grid.path_stats(), (0, 0));
+                } else {
+                    let path = nav.path.as_ref().unwrap();
+                    assert!(path.reached && !nav.delayed_recompute);
+                    assert_eq!(path.nodes.last().map(|n| n.x), Some(2));
+                    assert_eq!(grid.path_stats().1, 1);
+                }
+            }
+        });
+    }
 
     #[test]
     fn pursuit_crosses_chunk_boundary_and_rejects_changed_inputs() {
