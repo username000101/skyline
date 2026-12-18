@@ -92,7 +92,7 @@ def isolated(root, workers):
 
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
-             serial_grid=False, sweeps=False, terrain=None, population=1500):
+             serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -104,6 +104,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_SWEEPS"] = "1"
         if terrain:
             env["MOB_TICK_BENCH_TERRAIN"] = terrain
+        if bodies:
+            env["MOB_TICK_BENCH_BODIES"] = bodies
 
         def invoke(*args):
             return command(exe, *args, cwd=root, env=env, timeout=900)
@@ -125,6 +127,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
                     "Requested collision grid mode unavailable")
             require(raw.get("parallel_sweeps", False) is sweeps, "Requested sweep mode unavailable")
             require(raw.get("terrain_motion") == terrain, "Requested terrain mode unavailable")
+            require(raw.get("body_mode") == bodies, "Requested body mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
         output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
@@ -145,6 +148,8 @@ def collect(args):
     require(not args.descent or args.turn_profile, "--descent requires --turn-profile")
     require(not args.scene or suite == "mobs", "Only mobs accepts --scene")
     require(not args.population or suite == "mobs", "Only mobs accepts --population")
+    require(not args.bodies or (suite == "mobs" and not args.serial_grid),
+            "--bodies requires mobs with fused grid")
     require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
     require(not args.sweeps or (suite == "mobs" and not args.serial_grid),
             "--sweeps requires mobs with fused grid")
@@ -186,7 +191,7 @@ def collect(args):
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
             raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
                            serial_grid=args.serial_grid, sweeps=args.sweeps, terrain=args.terrain,
-                           population=args.population or 1500)
+                           population=args.population or 1500, bodies=args.bodies)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -252,6 +257,9 @@ def normalize(suite, raw, w):
                                 and all(type(t) is int and t >= 0 for t in row) and row[0] > 0
                                 for row in samples), "Invalid per-tick timings")
         terrain = raw.get("terrain_motion")
+        bodies = raw.get("body_mode")
+        require(bodies is None or (bodies in BODY_MODES and raw.get("serial_collision_grid") is False),
+                "Invalid body mode")
         require(terrain is None or (terrain in TERRAIN_MODES and raw.get("serial_collision_grid") is False),
                 "Invalid terrain mode")
         sweeps = raw.get("parallel_sweeps", False)
@@ -274,6 +282,10 @@ def normalize(suite, raw, w):
                     require(type(masks) is int and masks >= 0 and type(moves) is int and moves >= 0
                             and (not masks or (terrain and shared)) and (not moves or masks),
                             "Invalid terrain counters")
+                if "body_mode" in raw:
+                    hits = repeat.get("body_hits")
+                    require(type(hits) is int and hits >= 0 and (not hits or (bodies and shared)),
+                            "Invalid body hit count")
                 if "parallel_sweeps" in raw:
                     hits = repeat.get("sweep_hits")
                     require(type(hits) is int and hits >= 0 and (not hits or (sweeps and shared)),
@@ -333,6 +345,8 @@ def analyze(report):
         counts[w] += 1
         rows, state = normalize(suite, record["raw"], w)
         if suite == "mobs":
+            require(record["raw"].get("body_mode") == report["records"][0]["raw"].get("body_mode"),
+                    "Mixed body modes")
             require(record["raw"].get("tick_columns") == report["records"][0]["raw"].get("tick_columns"),
                     "Mixed per-tick instrumentation")
             require(record["raw"].get("terrain_motion") ==
@@ -411,6 +425,7 @@ def turn_samples(report):
 
 
 MOB_SCENES = ("flat", "contacts", "factory")
+BODY_MODES = ("serial", "parallel", "verify")
 TICK_COLUMNS = ["total", "factory_motion", "tick_blocks", "tick_mobs",
                 "creature_snapshot", "creature_prepare", "creature_loop"]
 
@@ -462,6 +477,9 @@ def show_grid(report):
             masks = sum(t["terrain_masks"] for run in runs for t in run["repeats_detail"])
             moves = sum(t["terrain_moves"] for run in runs for t in run["repeats_detail"])
             extra += f"  {mode} terrain, {masks} masks built, {moves} moves resolved"
+        if mode := runs[0].get("body_mode"):
+            hits = sum(t["body_hits"] for run in runs for t in run["repeats_detail"])
+            extra += f"  {mode} bodies, {hits} measurements used"
         print(f"{w:5} {median(ns) / 1000:12.3f} {shared}/{ticks}{extra}")
 
 
@@ -501,6 +519,8 @@ def compare(base, candidate):
     before, state = analyze(base)
     after, current = analyze(candidate)
     if base["suite"] == "mobs":
+        require(all(r["records"][0]["raw"].get("body_mode") != "verify" for r in (base, candidate)),
+                "Verification timings are not performance samples")
         require(all(r["records"][0]["raw"].get("terrain_motion") not in ("verify", "local-verify")
                     for r in (base, candidate)),
                 "Verification timings are not performance samples")
@@ -537,6 +557,7 @@ def main(argv=None):
     run.add_argument("--workers", type=int, nargs="+")
     run.add_argument("--scene", choices=MOB_SCENES, help="Mob fixture layout")
     run.add_argument("--population", type=int, choices=(1500, 6000), help="Initial mob count")
+    run.add_argument("--bodies", choices=BODY_MODES, help="Precompute living environment measurements")
     run.add_argument("--serial-grid", action="store_true",
                      help="Build the collision grid on the server without changing other tick phases")
     run.add_argument("--sweeps", action="store_true",

@@ -33,6 +33,24 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_body_measurements_require_dispatch_and_verify_is_untimed(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["workers"][1] = report["records"][1]["workers"] = 4
+        for record in report["records"]:
+            raw = record["raw"]
+            raw.update(serial_collision_grid=False, body_mode="verify")
+            raw["phases"] = {p: {"samples_ns_per_tick": [10] * 5}
+                             for p in ("creature_snapshot", "creature_collision_prepare")}
+            for repeat in raw["repeats_detail"]:
+                repeat.update(shared_collision_grids=0, body_hits=0)
+        repeat.update(shared_collision_grids=80, body_hits=300)
+        bench.analyze(report)
+        with self.assertRaisesRegex(ValueError, "Verification timings"):
+            bench.compare(report, report)
+        repeat["shared_collision_grids"] = 0
+        with self.assertRaisesRegex(ValueError, "body hit"):
+            bench.analyze(report)
+
     def test_tick_percentiles_use_individual_samples_and_the_same_worst_tick(self):
         samples = [[i * 1_000_000, 0, 0, 0, 0, 0, 1] for i in range(1, 101)]
         samples[0][-1] = 900
