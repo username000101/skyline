@@ -301,6 +301,8 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) terrain_motion: Option<horizon_client::mobs::seen_grid::TerrainMode>,
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) path_mode: Option<horizon_client::mobs::nav::PathMode>,
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) body_mode: Option<horizon_client::mobs::seen_grid::BodyMode>,
     #[cfg(feature = "mob-tick-bench")]
     pub(super) shared_collision_grids: usize,
@@ -1507,6 +1509,8 @@ impl Game<'_> {
             let (chunks, binding) = (&w.world.chunks, w.collision);
             #[cfg(feature = "mob-tick-bench")]
             let environment = w.environment();
+            #[cfg(feature = "mob-tick-bench")]
+            let paths = self.creatures.path_mode.zip(w.path_inputs());
             // Keep both passes for mods and small populations. One helper
             // cost more than it saved in the 1,500-mob benchmark.
             let shared = mobs.len() >= 512
@@ -1530,6 +1534,10 @@ impl Game<'_> {
                             #[cfg(feature = "mob-tick-bench")]
                             if let Some(mode) = body_mode {
                                 grid.prepare_bodies(mobs, environment, mode);
+                            }
+                            #[cfg(feature = "mob-tick-bench")]
+                            if let Some((mode, inputs)) = paths {
+                                grid.prepare_paths(mobs, rows, inputs, mode);
                             }
                         }
                     },

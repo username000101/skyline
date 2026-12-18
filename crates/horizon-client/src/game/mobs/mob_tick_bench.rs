@@ -357,6 +357,9 @@ fn reset_fixture(
     placements: &[Placement],
 ) -> Result<(), String> {
     build_world(game)?;
+    if config.factory {
+        factory::Factory::reset_paths(game);
+    }
     if config.contacts {
         let slab = game
             .pack
@@ -379,6 +382,14 @@ fn reset_fixture(
     game.creatures.serial_collision_grid = std::env::var_os("MOB_TICK_BENCH_SERIAL_GRID").is_some();
     game.creatures.parallel_sweeps = std::env::var_os("MOB_TICK_BENCH_SWEEPS").is_some();
     use horizon_client::mobs::seen_grid::{BodyMode, TerrainMode};
+    use horizon_client::mobs::nav::PathMode;
+    game.creatures.path_mode = match std::env::var("MOB_TICK_BENCH_PATHS").as_deref() {
+        Ok("serial") => Some(PathMode::Serial),
+        Ok("parallel") => Some(PathMode::Parallel),
+        Ok("verify") => Some(PathMode::Verify),
+        Err(std::env::VarError::NotPresent) => None,
+        _ => return Err("Invalid MOB_TICK_BENCH_PATHS mode".into()),
+    };
     game.creatures.body_mode = match std::env::var("MOB_TICK_BENCH_BODIES").as_deref() {
         Ok("serial") => Some(BodyMode::Serial),
         Ok("parallel") => Some(BodyMode::Parallel),
@@ -647,6 +658,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         let mut cursor = horizon_client::mobs::turn_profile::TickProfile::default();
         #[cfg(feature = "mob-turn-profile")]
         let mut turns = Vec::with_capacity(config.ticks);
+        let mut path_counts = Vec::with_capacity(config.ticks);
         let mut tick_samples = Vec::with_capacity(config.ticks);
         let started = Instant::now();
         for tick in 0..config.ticks {
@@ -679,6 +691,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
                 }
             }
             tick_samples.push(sample);
+            path_counts.push(game.creatures.tick_grid.path_stats());
             #[cfg(feature = "mob-turn-profile")]
             turns.push(cursor.sample());
         }
@@ -693,6 +706,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         repeat_rows.push(json!({
             "tick_samples_ns": tick_samples,
             "terrain_masks": terrain_masks,
+            "path_counts": path_counts,
             "body_hits": game.creatures.tick_grid.body_hits(),
             "terrain_moves": terrain_moves,
             "repeat": repeat,
@@ -750,6 +764,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     let report = json!({
         "benchmark": "mob_tick_bench",
         "tick_columns": TICK_COLUMNS,
+        "path_mode": std::env::var("MOB_TICK_BENCH_PATHS").ok(),
         "body_mode": std::env::var("MOB_TICK_BENCH_BODIES").ok(),
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },
         "serial_collision_grid": game.creatures.serial_collision_grid,

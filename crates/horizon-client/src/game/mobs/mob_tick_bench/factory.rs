@@ -1,5 +1,6 @@
 //! A block-motion workload, using real world writes and ordinary mob physics.
 use super::{Game, PROBES, Placement, Vec3};
+use horizon_core::position::BlockPos;
 use serde_json::{Value, json};
 
 pub(super) const PRESSES: usize = 8;
@@ -31,6 +32,14 @@ fn motion(tick: usize) -> i32 {
     4 - ((tick % 16) as i32 - 8).abs()
 }
 
+fn assembly(i: usize) -> (i32, i32, i32, i32) {
+    if i < PRESSES {
+        (64, station(i).1 - 7, 2, 3)
+    } else {
+        (80, -56 + (i as i32 - 8) / 4 * 32, 1, 5)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Factory {
     writes: usize,
@@ -40,6 +49,29 @@ pub(super) struct Factory {
 }
 
 impl Factory {
+    // Fixture reset replaces chunks without sending block updates. Invalidate
+    // the swept volume, including positions occupied at the end of warmup.
+    pub(super) fn reset_paths(game: &Game<'_>) {
+        for i in 0..24 {
+            let (x, z) = station(i);
+            let (y, base, height, width) = assembly(i);
+            for h in y..y + height {
+                for k in base..base + width {
+                    for column in x - 4..=x + 4 {
+                        game.world.path_type_block_updated(BlockPos::new(column, h, k));
+                    }
+                }
+            }
+            if i < PRESSES {
+                for h in 64..68 {
+                    for k in z - 1..=z + 1 {
+                        game.world.path_type_block_updated(BlockPos::new(x, h, k));
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn drive(&mut self, game: &mut Game<'_>, tick: usize) -> Result<(), String> {
         let registry = &game.pack.assets.registry;
         let air = registry.default_state("minecraft:air").ok_or("no air")?;
@@ -54,6 +86,9 @@ impl Factory {
             game.world
                 .set(x, y, z, state)
                 .map_err(|e| format!("factory write: {e:?}"))?;
+            // Raw world writes intentionally leave the logical server cache
+            // intact. Moving assemblies must notify it just like a block update.
+            game.world.path_type_block_updated(BlockPos::new(x, y, z));
             self.writes += 1;
             Ok(())
         };
@@ -62,11 +97,7 @@ impl Factory {
         // otherwise stationary columns. Each moves one block per tick.
         for i in 0..24 {
             let x = station(i).0;
-            let (y, z, height, width) = if i < PRESSES {
-                (64, station(i).1 - 7, 2, 3)
-            } else {
-                (80, -56 + (i as i32 - 8) / 4 * 32, 1, 5)
-            };
+            let (y, z, height, width) = assembly(i);
             let phase = (tick % 16 + i * 2) % 16;
             let old = x + motion(phase + 15);
             let new = x + motion(phase);
@@ -129,6 +160,7 @@ impl Factory {
 
     pub(super) fn report(&self) -> Value {
         json!({
+            "path_updates": true,
             "writes": self.writes,
             "crossings": self.crossings,
             "press_stops": self.stops,

@@ -92,7 +92,7 @@ def isolated(root, workers):
 
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
-             serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None):
+             serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -106,6 +106,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_TERRAIN"] = terrain
         if bodies:
             env["MOB_TICK_BENCH_BODIES"] = bodies
+        if paths:
+            env["MOB_TICK_BENCH_PATHS"] = paths
 
         def invoke(*args):
             return command(exe, *args, cwd=root, env=env, timeout=900)
@@ -128,6 +130,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             require(raw.get("parallel_sweeps", False) is sweeps, "Requested sweep mode unavailable")
             require(raw.get("terrain_motion") == terrain, "Requested terrain mode unavailable")
             require(raw.get("body_mode") == bodies, "Requested body mode unavailable")
+            require(raw.get("path_mode") == paths, "Requested path mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
         output = invoke(resources, "--seed", "1234", "--size", "16", "--center", "0", "0",
@@ -150,6 +153,8 @@ def collect(args):
     require(not args.population or suite == "mobs", "Only mobs accepts --population")
     require(not args.bodies or (suite == "mobs" and not args.serial_grid),
             "--bodies requires mobs with fused grid")
+    require(not args.paths or (suite == "mobs" and not args.serial_grid),
+            "--paths requires mobs with fused grid")
     require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
     require(not args.sweeps or (suite == "mobs" and not args.serial_grid),
             "--sweeps requires mobs with fused grid")
@@ -191,7 +196,7 @@ def collect(args):
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
             raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
                            serial_grid=args.serial_grid, sweeps=args.sweeps, terrain=args.terrain,
-                           population=args.population or 1500, bodies=args.bodies)
+                           population=args.population or 1500, bodies=args.bodies, paths=args.paths)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -258,6 +263,9 @@ def normalize(suite, raw, w):
                                 for row in samples), "Invalid per-tick timings")
         terrain = raw.get("terrain_motion")
         bodies = raw.get("body_mode")
+        paths = raw.get("path_mode")
+        require(paths is None or (paths in BODY_MODES and raw.get("serial_collision_grid") is False),
+                "Invalid path mode")
         require(bodies is None or (bodies in BODY_MODES and raw.get("serial_collision_grid") is False),
                 "Invalid body mode")
         require(terrain is None or (terrain in TERRAIN_MODES and raw.get("serial_collision_grid") is False),
@@ -282,6 +290,13 @@ def normalize(suite, raw, w):
                     require(type(masks) is int and masks >= 0 and type(moves) is int and moves >= 0
                             and (not masks or (terrain and shared)) and (not moves or masks),
                             "Invalid terrain counters")
+                if "path_mode" in raw:
+                    counts = repeat.get("path_counts")
+                    require(isinstance(counts, list) and len(counts) == raw["ticks_per_repeat"]
+                            and all(isinstance(pair, list) and len(pair) == 2
+                                    and all(type(x) is int and x >= 0 for x in pair)
+                                    and (not any(pair) or (pair[0] and paths and shared))
+                                    for pair in counts), "Invalid path counts")
                 if "body_mode" in raw:
                     hits = repeat.get("body_hits")
                     require(type(hits) is int and hits >= 0 and (not hits or (bodies and shared)),
@@ -302,6 +317,10 @@ def normalize(suite, raw, w):
                     and len(set(outcomes)) == 1, "Missing or inconsistent cross-chunk contacts")
             signature += outcomes[0]
         if scene == "factory":
+            updates = [r["factory"].get("path_updates", False) for r in repeats]
+            require(all(type(flag) is bool and flag is updates[0] for flag in updates)
+                    and (not paths or updates[0]), "Inconsistent factory path updates")
+            signature += (updates[0],)
             keys = ("writes", "crossings", "press_stops", "press_releases")
             cycles = [tuple(r["factory"][key] for key in keys) for r in repeats]
             # 80 ticks, 24 moving assemblies, eight gates and five closed ticks.
@@ -347,6 +366,8 @@ def analyze(report):
         if suite == "mobs":
             require(record["raw"].get("body_mode") == report["records"][0]["raw"].get("body_mode"),
                     "Mixed body modes")
+            require(record["raw"].get("path_mode") == report["records"][0]["raw"].get("path_mode"),
+                    "Mixed path modes")
             require(record["raw"].get("tick_columns") == report["records"][0]["raw"].get("tick_columns"),
                     "Mixed per-tick instrumentation")
             require(record["raw"].get("terrain_motion") ==
@@ -492,6 +513,10 @@ def show_grid(report):
             masks = sum(t["terrain_masks"] for run in runs for t in run["repeats_detail"])
             moves = sum(t["terrain_moves"] for run in runs for t in run["repeats_detail"])
             extra += f"  {mode} terrain, {masks} masks built, {moves} moves resolved"
+        if mode := runs[0].get("path_mode"):
+            pairs = [pair for run in runs for t in run["repeats_detail"] for pair in t["path_counts"]]
+            plans, hits = map(sum, zip(*pairs))
+            extra += f"  {mode} paths, {plans} searches, {hits} results used"
         if mode := runs[0].get("body_mode"):
             hits = sum(t["body_hits"] for run in runs for t in run["repeats_detail"])
             extra += f"  {mode} bodies, {hits} measurements used"
@@ -534,7 +559,8 @@ def compare(base, candidate):
     before, state = analyze(base)
     after, current = analyze(candidate)
     if base["suite"] == "mobs":
-        require(all(r["records"][0]["raw"].get("body_mode") != "verify" for r in (base, candidate)),
+        require(all(r["records"][0]["raw"].get(key) != "verify"
+                    for r in (base, candidate) for key in ("body_mode", "path_mode")),
                 "Verification timings are not performance samples")
         require(all(r["records"][0]["raw"].get("terrain_motion") not in ("verify", "local-verify")
                     for r in (base, candidate)),
@@ -573,6 +599,7 @@ def main(argv=None):
     run.add_argument("--scene", choices=MOB_SCENES, help="Mob fixture layout")
     run.add_argument("--population", type=int, choices=(1500, 6000), help="Initial mob count")
     run.add_argument("--bodies", choices=BODY_MODES, help="Precompute living environment measurements")
+    run.add_argument("--paths", choices=BODY_MODES, help="Precompute possible ground pursuits")
     run.add_argument("--serial-grid", action="store_true",
                      help="Build the collision grid on the server without changing other tick phases")
     run.add_argument("--sweeps", action="store_true",

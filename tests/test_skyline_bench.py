@@ -33,6 +33,25 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_path_ticks_require_a_batch_and_verification_is_untimed(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["workers"][1] = report["records"][1]["workers"] = 4
+        for record in report["records"]:
+            raw = record["raw"]
+            raw.update(serial_collision_grid=False, path_mode="verify")
+            raw["phases"] = {p: {"samples_ns_per_tick": [10] * 5}
+                             for p in ("creature_snapshot", "creature_collision_prepare")}
+            for repeat in raw["repeats_detail"]:
+                repeat.update(shared_collision_grids=0, path_counts=[[0, 0]] * 80)
+        repeat.update(shared_collision_grids=80)
+        repeat["path_counts"][20] = [32, 18]
+        bench.analyze(report)
+        with self.assertRaisesRegex(ValueError, "Verification timings"):
+            bench.compare(report, report)
+        repeat["path_counts"][20] = [0, 1]
+        with self.assertRaisesRegex(ValueError, "path counts"):
+            bench.analyze(report)
+
     def test_turn_ticks_select_individual_samples_and_validate_totals(self):
         report = series("mobs", [mobs(100), mobs(100)])
         report["turn_profile"] = True
@@ -102,6 +121,10 @@ class SkylineBenchTests(unittest.TestCase):
                 repeat["contacts"] = {"cross_chunk_stops": 3792, "cross_chunk_steps": 48}
                 repeat["factory"] = dict(writes=21840, crossings=237, press_stops=40, press_releases=8)
         self.assertIn(("mob_factory", 2), bench.analyze(report)[0])
+        repeat["factory"]["path_updates"] = True
+        with self.assertRaisesRegex(ValueError, "factory path updates"):
+            bench.analyze(report)
+        del repeat["factory"]["path_updates"]
         repeat["factory"]["crossings"] -= 1
         with self.assertRaisesRegex(ValueError, "factory motion"):
             bench.analyze(report)
