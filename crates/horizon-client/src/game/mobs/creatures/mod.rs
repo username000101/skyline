@@ -1499,8 +1499,18 @@ impl Game<'_> {
         let terrain = self.creatures.terrain_motion;
         #[cfg(feature = "mob-tick-bench")]
         let body_mode = self.creatures.body_mode;
+        #[cfg(feature = "mob-tick-bench")]
+        let path_mode = self.creatures.path_mode;
+        // The small factory lost time on the joined grid. Reserve the
+        // extra work for dense levels with an available helper pool.
         #[cfg(not(feature = "mob-tick-bench"))]
-        let fuse = false;
+        let fuse = self.mobs.len() >= 4096;
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let path_mode = fuse.then_some(horizon_client::mobs::nav::PathMode::Filtered);
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let body_mode = (fuse && horizon_client::parallel::lanes() >= 8)
+            .then_some(horizon_client::mobs::seen_grid::BodyMode::Parallel);
+        let mut index = std::mem::take(&mut self.creatures.tick_index);
         let mut grid = std::mem::take(&mut self.creatures.tick_grid);
         let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
         climbing.clear();
@@ -1513,10 +1523,8 @@ impl Game<'_> {
             // and the collision registry enter the optional terrain pass.
             #[cfg(feature = "mob-tick-bench")]
             let (chunks, binding) = (&w.world.chunks, w.collision);
-            #[cfg(feature = "mob-tick-bench")]
             let environment = w.environment();
-            #[cfg(feature = "mob-tick-bench")]
-            let paths = self.creatures.path_mode.zip(w.path_inputs());
+            let paths = path_mode.and_then(|mode| Some((mode, w.path_inputs()?)));
             // Keep both passes for mods and small populations. One helper
             // cost more than it saved in the 1,500-mob benchmark.
             let shared = mobs.len() >= 512
@@ -1528,7 +1536,7 @@ impl Game<'_> {
                     |m| seen(m, uuid, items),
                     |rows| {
                         if fuse {
-                            grid.rebuild(rows.iter().map(|s| s.bounds));
+                            grid.rebuild_indexed(rows, &mut index);
                             #[cfg(feature = "mob-tick-bench")]
                             if sweeps {
                                 grid.prepare_sweeps(rows);
@@ -1537,13 +1545,11 @@ impl Game<'_> {
                             if let Some(mode) = terrain {
                                 grid.prepare_terrain(rows, chunks, binding, mode);
                             }
-                            #[cfg(feature = "mob-tick-bench")]
                             if let Some(mode) = body_mode {
                                 grid.prepare_bodies(mobs, environment, mode);
                             }
-                            #[cfg(feature = "mob-tick-bench")]
                             if let Some((mode, inputs)) = paths {
-                                grid.prepare_paths(mobs, rows, inputs, mode);
+                                grid.prepare_indexed_paths(mobs, rows, &index, inputs, mode);
                             }
                         }
                     },
@@ -1570,6 +1576,7 @@ impl Game<'_> {
         if !parallel {
             snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, items)));
         }
+        self.creatures.tick_index = index;
         self.creatures.climb_buf = climbing;
         self.creatures.tick_grid = grid;
         let ready = parallel && fuse;
@@ -2409,19 +2416,25 @@ impl Game<'_> {
     pub(in crate::game) fn combat_slot(&self, id: u32) -> Option<usize> {
         let scan = || self.mobs.iter().position(|m| m.id == id);
         #[cfg(feature = "mob-tick-bench")]
-        if self.creatures.indexed_hits
+        let indexed = self.creatures.indexed_hits;
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let indexed = true;
+        if indexed
             && self.creatures.deferred_hits
             && let Some(&slot) = self.creatures.tick_index.get(&id)
             && self.mobs.get(slot as usize).is_some_and(|m| m.id == id)
         {
+            #[cfg(feature = "mob-tick-bench")]
             self.creatures
                 .combat_lookups
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(feature = "mob-tick-bench")]
             if matches!(
                 self.creatures.path_mode,
                 Some(
                     horizon_client::mobs::nav::PathMode::RefreshVerify
                         | horizon_client::mobs::nav::PathMode::MeleeVerify
+                        | horizon_client::mobs::nav::PathMode::FilteredVerify
                 )
             ) {
                 assert_eq!(scan(), Some(slot as usize));

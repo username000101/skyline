@@ -170,8 +170,10 @@ impl Game<'_> {
         // from stable identities to the owning list's current positions.
         let mut positions: Option<horizon_client::fast_hash::FxHashMap<u32, usize>> = None;
         let mut index = std::mem::take(&mut self.creatures.tick_index);
-        index.clear();
-        index.reserve(original_len);
+        if !state.grid_ready {
+            index.clear();
+            index.reserve(original_len);
+        }
         let mut villager_slots = std::mem::take(&mut self.creatures.tick_villager_slots);
         villager_slots.clear();
         let mut village = horizon_client::mobs::village_index::VillageIndex::default();
@@ -184,7 +186,9 @@ impl Game<'_> {
             }
             species_slots.rebuild(&snapshot);
             for (i, s) in snapshot.iter().enumerate() {
-                index.entry(s.id).or_insert(i as u32);
+                if !state.grid_ready {
+                    index.entry(s.id).or_insert(i as u32);
+                }
                 if s.may_block_mobs() {
                     solid_slots.push(i as u32);
                 }
