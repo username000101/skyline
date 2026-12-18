@@ -65,6 +65,34 @@ class SkylineBenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "post-loop"):
             bench.check_work(repeat, 1)
 
+    def test_scheduler_dispatch_must_match_jobs_and_verification_is_untimed(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["workers"][1] = report["records"][1]["workers"] = 4
+        for record in report["records"]:
+            raw = record["raw"]
+            raw.update(serial_collision_grid=False, scheduler="adaptive", path_mode=None, body_mode=None)
+            raw["phases"] = {p: {"samples_ns_per_tick": [10] * 5}
+                             for p in ("creature_snapshot", "creature_collision_prepare")}
+            for repeat in raw["repeats_detail"]:
+                repeat.update(shared_collision_grids=0, dispatch=["ordered"] * 80,
+                              path_counts=[[0, 0]] * 80, body_hits=0)
+        repeat["shared_collision_grids"] = 1
+        repeat["dispatch"][12] = "starts"
+        repeat["path_counts"][12] = [32, 30]
+        bench.analyze(report)
+        repeat["path_counts"][13] = [32, 30]
+        with self.assertRaisesRegex(ValueError, "path counts"):
+            bench.analyze(report)
+        repeat["path_counts"][13] = [0, 0]
+        repeat["dispatch"][12] = "bodies"
+        with self.assertRaisesRegex(ValueError, "scheduler dispatch"):
+            bench.analyze(report)
+        repeat["dispatch"][12] = "starts"
+        for record in report["records"]:
+            record["raw"]["scheduler"] = "verify"
+        with self.assertRaisesRegex(ValueError, "Verification timings"):
+            bench.compare(report, report)
+
     def test_path_ticks_require_a_batch_and_verification_is_untimed(self):
         report = series("mobs", [mobs(100), mobs(100)])
         report["workers"][1] = report["records"][1]["workers"] = 4

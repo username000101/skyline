@@ -379,6 +379,13 @@ fn reset_fixture(
     game.dropped.clear();
     game.orbs.clear();
     game.creatures = Default::default();
+    game.creatures.scheduler_mode = match std::env::var("MOB_TICK_BENCH_SCHEDULER").as_deref() {
+        Ok("static") => Some("static"),
+        Ok("adaptive") => Some("adaptive"),
+        Ok("verify") => Some("verify"),
+        Err(std::env::VarError::NotPresent) => None,
+        _ => return Err("Invalid MOB_TICK_BENCH_SCHEDULER mode".into()),
+    };
     game.creatures.serial_collision_grid = std::env::var_os("MOB_TICK_BENCH_SERIAL_GRID").is_some();
     game.creatures.indexed_hits = std::env::var_os("MOB_TICK_BENCH_INDEXED_HITS").is_some();
     game.creatures.parallel_sweeps = std::env::var_os("MOB_TICK_BENCH_SWEEPS").is_some();
@@ -668,6 +675,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         let mut cursor = horizon_client::mobs::turn_profile::TickProfile::default();
         #[cfg(feature = "mob-turn-profile")]
         let mut turns = Vec::with_capacity(config.ticks);
+        let mut dispatch = Vec::new();
         let mut path_counts = Vec::with_capacity(config.ticks);
         #[cfg(feature = "mob-turn-profile")]
         let mut details = Vec::with_capacity(config.ticks);
@@ -708,6 +716,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             }
             tick_samples.push(sample);
             path_counts.push(game.creatures.tick_grid.path_stats());
+            if game.creatures.scheduler_mode.is_some() {
+                dispatch.push(game.creatures.last_dispatch);
+            }
             #[cfg(feature = "mob-turn-profile")]
             turns.push(cursor.sample());
         }
@@ -723,6 +734,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             "tick_samples_ns": tick_samples,
             "terrain_masks": terrain_masks,
             "path_counts": path_counts,
+            "dispatch": dispatch,
             "combat_lookups": game.creatures.combat_lookups.load(std::sync::atomic::Ordering::Relaxed),
             "body_hits": game.creatures.tick_grid.body_hits(),
             "terrain_moves": terrain_moves,
@@ -788,6 +800,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         "benchmark": "mob_tick_bench",
         "tick_columns": TICK_COLUMNS,
         "indexed_hits": game.creatures.indexed_hits,
+        "scheduler": game.creatures.scheduler_mode,
         "path_mode": std::env::var("MOB_TICK_BENCH_PATHS").ok(),
         "body_mode": std::env::var("MOB_TICK_BENCH_BODIES").ok(),
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },

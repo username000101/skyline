@@ -93,7 +93,7 @@ def isolated(root, workers):
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
              serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None,
-             indexed_hits=False):
+             indexed_hits=False, scheduler=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -109,6 +109,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_BODIES"] = bodies
         if paths:
             env["MOB_TICK_BENCH_PATHS"] = paths
+        if scheduler:
+            env["MOB_TICK_BENCH_SCHEDULER"] = scheduler
         if indexed_hits:
             env["MOB_TICK_BENCH_INDEXED_HITS"] = "1"
 
@@ -134,6 +136,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             require(raw.get("terrain_motion") == terrain, "Requested terrain mode unavailable")
             require(raw.get("body_mode") == bodies, "Requested body mode unavailable")
             require(raw.get("path_mode") == paths, "Requested path mode unavailable")
+            require(raw.get("scheduler") == scheduler, "Requested scheduler unavailable")
             require(raw.get("indexed_hits", False) is indexed_hits, "Requested combat mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []
@@ -159,6 +162,9 @@ def collect(args):
             "--bodies requires mobs with fused grid")
     require(not args.paths or (suite == "mobs" and not args.serial_grid),
             "--paths requires mobs with fused grid")
+    require(not args.scheduler or (suite == "mobs" and not any(
+        (args.serial_grid, args.sweeps, args.terrain, args.paths, args.bodies))),
+        "--scheduler controls grid, paths and bodies and requires mobs")
     require(not args.indexed_hits or suite == "mobs", "Only mobs accepts --indexed-hits")
     require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
     require(not args.sweeps or (suite == "mobs" and not args.serial_grid),
@@ -202,7 +208,7 @@ def collect(args):
             raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
                            serial_grid=args.serial_grid, sweeps=args.sweeps, terrain=args.terrain,
                            population=args.population or 1500, bodies=args.bodies, paths=args.paths,
-                           indexed_hits=args.indexed_hits)
+                           indexed_hits=args.indexed_hits, scheduler=args.scheduler)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -270,6 +276,14 @@ def normalize(suite, raw, w):
         terrain = raw.get("terrain_motion")
         bodies = raw.get("body_mode")
         paths = raw.get("path_mode")
+        scheduler = raw.get("scheduler")
+        if scheduler is not None:
+            require(scheduler in ("static", "adaptive", "verify")
+                    and raw.get("serial_collision_grid") is False
+                    and "path_mode" in raw and "body_mode" in raw
+                    and paths is None and bodies is None and terrain is None
+                    and not raw.get("parallel_sweeps"),
+                    "Invalid scheduler configuration")
         require(paths is None or (paths in PATH_MODES and raw.get("serial_collision_grid") is False),
                 "Invalid path mode")
         if "indexed_hits" in raw:
@@ -297,6 +311,13 @@ def normalize(suite, raw, w):
                 shared = repeat.get("shared_collision_grids")
                 require(type(shared) is int and 0 <= shared <= raw["ticks_per_repeat"]
                         and (not shared or (not serial and w >= 4)), "Invalid helper grid count")
+                if scheduler:
+                    plans = repeat.get("dispatch")
+                    require(isinstance(plans, list) and len(plans) == raw["ticks_per_repeat"]
+                            and all(p in ("ordered", "starts", "bodies", "pursuits") for p in plans)
+                            and sum(p != "ordered" for p in plans) == shared
+                            and (w >= 8 or not any(p in ("bodies", "pursuits") for p in plans)),
+                            "Invalid scheduler dispatch")
                 if "terrain_motion" in raw:
                     masks, moves = repeat.get("terrain_masks"), repeat.get("terrain_moves")
                     require(type(masks) is int and masks >= 0 and type(moves) is int and moves >= 0
@@ -307,11 +328,13 @@ def normalize(suite, raw, w):
                     require(isinstance(counts, list) and len(counts) == raw["ticks_per_repeat"]
                             and all(isinstance(pair, list) and len(pair) == 2
                                     and all(type(x) is int and x >= 0 for x in pair)
-                                    and (not any(pair) or (pair[0] and paths and shared))
-                                    for pair in counts), "Invalid path counts")
+                                    and (not any(pair) or (pair[0] and shared and
+                                        (paths or (scheduler and plans[i] != "ordered"))))
+                                    for i, pair in enumerate(counts)), "Invalid path counts")
                 if "body_mode" in raw:
                     hits = repeat.get("body_hits")
-                    require(type(hits) is int and hits >= 0 and (not hits or (bodies and shared)),
+                    measured = bodies or (scheduler and any(p in ("bodies", "pursuits") for p in plans))
+                    require(type(hits) is int and hits >= 0 and (not hits or (measured and shared)),
                             "Invalid body hit count")
                 if "parallel_sweeps" in raw:
                     hits = repeat.get("sweep_hits")
@@ -376,6 +399,8 @@ def analyze(report):
         counts[w] += 1
         rows, state = normalize(suite, record["raw"], w)
         if suite == "mobs":
+            require(record["raw"].get("scheduler") == report["records"][0]["raw"].get("scheduler"),
+                    "Mixed scheduler modes")
             require(record["raw"].get("body_mode") == report["records"][0]["raw"].get("body_mode"),
                     "Mixed body modes")
             require(record["raw"].get("path_mode") == report["records"][0]["raw"].get("path_mode"),
@@ -563,7 +588,10 @@ def show_grid(report):
         if runs[0].get("indexed_hits"):
             lookups = sum(t["combat_lookups"] for run in runs for t in run["repeats_detail"])
             extra += f"  {lookups} indexed combat lookups"
-        if mode := runs[0].get("path_mode"):
+        if mode := runs[0].get("scheduler"):
+            plans = [p for r in runs for t in r["repeats_detail"] for p in t["dispatch"]]
+            extra += f"  {mode} " + " ".join(f"{p}={plans.count(p)}" for p in sorted(set(plans)))
+        if mode := runs[0].get("path_mode") or runs[0].get("scheduler"):
             pairs = [pair for run in runs for t in run["repeats_detail"] for pair in t["path_counts"]]
             plans, hits = map(sum, zip(*pairs))
             extra += f"  {mode} paths, {plans} searches, {hits} results used"
@@ -610,7 +638,7 @@ def compare(base, candidate):
     after, current = analyze(candidate)
     if base["suite"] == "mobs":
         require(all(r["records"][0]["raw"].get(key) not in ("verify", "refresh-verify", "melee-verify", "filtered-verify")
-                    for r in (base, candidate) for key in ("body_mode", "path_mode")),
+                    for r in (base, candidate) for key in ("body_mode", "path_mode", "scheduler")),
                 "Verification timings are not performance samples")
         require(all(r["records"][0]["raw"].get("terrain_motion") not in ("verify", "local-verify")
                     for r in (base, candidate)),
@@ -653,6 +681,8 @@ def main(argv=None):
     run.add_argument("--population", type=int, choices=(1500, 6000), help="Initial mob count")
     run.add_argument("--bodies", choices=BODY_MODES, help="Precompute living environment measurements")
     run.add_argument("--paths", choices=PATH_MODES, help="Precompute ground pursuits or route refreshes")
+    run.add_argument("--scheduler", choices=("static", "adaptive", "verify"),
+                     help="Compare old thresholds with game scheduling or validate its results")
     run.add_argument("--indexed-hits", action="store_true", help="Validate snapshot slots during combat")
     run.add_argument("--serial-grid", action="store_true",
                      help="Build the collision grid on the server without changing other tick phases")
