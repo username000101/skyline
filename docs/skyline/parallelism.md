@@ -40,6 +40,14 @@ reuse. Mounts, hooks and stale inputs use live queries. Recheck geometry
 after possible teleports and use full suffocation checks for non-air.
 Currents, damage, particles, RNG, AI and publication stay ordered.
 
+[Parallel ground pursuits](routes-4c8a88c.md) run independent walk
+searches for idle mobs with a known target and an eligible melee goal.
+The selector timer is a scheduling hint. Only a matching live request
+can use a prepared path. Flying start draws and opaque hooks stay on
+the server. The shared block path cache requires update notifications.
+Reordering queries around raw writes can expose stale entries even if
+the world did not change during the worker pass.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items

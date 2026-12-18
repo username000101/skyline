@@ -93,6 +93,15 @@ The optional `mob-turn-profile` feature includes the mob fixture. Each
 timer until it returns, including early exits. Use the plain build for
 regression numbers. Comparison requires matching instrumentation.
 
+Each phase now includes `samples` with one [exclusive nanoseconds, calls]
+pair per tick. Use `summary report.json --turn-ticks 19 20 21 22` for
+one-based medians by worker count. `PathSearch` covers Finder::find.
+`GridQuery` times candidates and any_in, including callbacks. `Spatial`
+times nearby iterator construction. `Sight` times line_of_sight_for.
+`Sensors` and `VillagerBrain` refer to villager logic. Profiling on
+the ordered thread excludes worker time. Compare plain whole ticks
+to assess a transfer of work to the snapshot.
+
 Since [ba8a194](movement-ba8a194.md), six exclusive `Move*` stages
 split out `do_move`. The remaining `Travel` timer excludes them. The
 summary sums stages within each repeat before taking the median. It
@@ -142,6 +151,15 @@ batch living environment reads on the fused snapshot pool, or
 reads. Use `--bodies verify` for live cross-checks outside timing
 comparisons. Batch modes require the fused grid and can be combined
 with `--terrain local`.
+
+Use [`--paths parallel`](routes-4c8a88c.md) for speculative ground
+routes on snapshot workers. Use `--paths serial` to run the batch on
+one helper or omit the option to search on demand. All batch modes
+require the fused grid. `--paths verify` recomputes accepted routes
+on the cursor and is excluded from timing comparisons. Per-tick
+`path_counts` pairs count searches prepared and results used. A result
+can be used multiple times. Factory runs since df3ece8 notify the
+path cache of moving blocks. Repeat the control when changing versions.
 
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end

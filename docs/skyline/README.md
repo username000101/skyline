@@ -28,7 +28,9 @@ cut mask builds by 78–83% relative to global invalidation. Test frame
 tails, changing registries and real mod interactions before game use.
 [Individual factory ticks and parallel environment checks](ticks-17d2cfd.md)
 show fewer dense eight-worker overruns and mixed four-worker results.
-Keep the batch experimental and profile the recurring tick 21 spike.
+The [tick 21 profile and ground pursuit trial](routes-4c8a88c.md)
+found a burst of A* requests. Keep both batches experimental. Measure
+remaining path callers and post-loop work before widening dispatch.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
