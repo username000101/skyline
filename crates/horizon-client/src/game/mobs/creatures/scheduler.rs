@@ -1,0 +1,265 @@
+//! Feedback for optional snapshot jobs only. Never change the tick pool,
+//! turn order, RNG mode or simulation rate to run a trial.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Plan {
+    #[default]
+    Ordered,
+    Starts,
+    Bodies,
+    Pursuits,
+}
+
+impl Plan {
+    pub(super) fn initial(count: usize, lanes: usize) -> Self {
+        match (count, lanes) {
+            (6000.., 8..) => Self::Pursuits,
+            (4096.., 8..) => Self::Bodies,
+            (4096.., 4..) => Self::Starts,
+            _ => Self::Ordered,
+        }
+    }
+
+    pub(super) fn bodies(self) -> bool {
+        matches!(self, Self::Bodies | Self::Pursuits)
+    }
+
+    fn lower(self) -> Self {
+        match self {
+            Self::Ordered | Self::Starts => Self::Ordered,
+            Self::Bodies => Self::Starts,
+            Self::Pursuits => Self::Bodies,
+        }
+    }
+
+    fn higher(self, lanes: usize) -> Self {
+        match self {
+            Self::Ordered => Self::Starts,
+            Self::Starts if lanes >= 8 => Self::Bodies,
+            Self::Bodies => Self::Pursuits,
+            _ => self,
+        }
+    }
+
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Ordered => "ordered",
+            Self::Starts => "starts",
+            Self::Bodies => "bodies",
+            Self::Pursuits => "pursuits",
+        }
+    }
+}
+
+const PAIRS: usize = 10;
+const SETTLE: usize = 24;
+// Walk through different phases of periodic AI work instead of always
+// probing the same point in a 20-tick cooldown.
+const RECHECK: usize = 103;
+
+#[derive(Default)]
+pub(super) struct Scheduler {
+    count: usize,
+    lanes: usize,
+    current: Plan,
+    up: bool,
+    remaining: usize,
+    trial: Option<Trial>,
+    wasted: usize,
+    missed_bodies: usize,
+}
+
+struct Trial {
+    candidate: Plan,
+    samples: usize,
+    first: f64,
+    gains: [f64; PAIRS],
+}
+
+impl Trial {
+    // Alternate AB and BA to limit drift and selector parity bias.
+    fn candidate_turn(&self) -> bool {
+        matches!(self.samples % 4, 1 | 2)
+    }
+
+    fn record(&mut self, cost: f64) -> Option<bool> {
+        let i = self.samples;
+        let candidate = self.candidate_turn();
+        self.samples += 1;
+        if i.is_multiple_of(2) {
+            self.first = cost;
+            return None;
+        }
+        let (old, new) = if candidate {
+            (self.first, cost)
+        } else {
+            (cost, self.first)
+        };
+        self.gains[i / 2] = (old - new) / old.max(1.0);
+        if self.samples < 2 * PAIRS {
+            return None;
+        }
+        // Six of ten pairs must improve by >3%. A single stall cannot
+        // select or reject a schedule by its magnitude alone.
+        Some(self.gains.iter().filter(|&&g| g > 0.03).count() >= 6)
+    }
+}
+
+impl Scheduler {
+    pub(super) fn choose(&mut self, count: usize, lanes: usize) -> Plan {
+        if count < 2048 || lanes < 4 {
+            *self = Self::default();
+            return Plan::Ordered;
+        }
+        // A small spawn/despawn wave should not repeatedly cross a cutoff.
+        if self.lanes != lanes || self.count.abs_diff(count) > self.count / 5 {
+            let current = Plan::initial(count, lanes);
+            *self = Self {
+                count,
+                lanes,
+                current,
+                up: current != Plan::Pursuits,
+                remaining: SETTLE,
+                ..Self::default()
+            };
+        }
+        if let Some(t) = &self.trial
+            && t.candidate_turn()
+        {
+            t.candidate
+        } else {
+            self.current
+        }
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        count: usize,
+        elapsed_ns: u64,
+        (planned, used): (usize, usize),
+        body_hits: usize,
+    ) {
+        let cost = elapsed_ns as f64 / count.max(1) as f64;
+        if let Some(t) = &mut self.trial {
+            if let Some(accept) = t.record(cost) {
+                if accept {
+                    self.current = t.candidate;
+                }
+                self.trial = None;
+                self.remaining = RECHECK;
+                self.wasted = 0;
+                self.missed_bodies = 0;
+            }
+            return;
+        }
+
+        // Don't confuse ticks with no due requests with unused work.
+        let waste = planned != 0 && used < planned.div_ceil(4);
+        self.wasted = if waste { self.wasted + 1 } else { 0 };
+        self.missed_bodies = if self.current.bodies() && body_hits < count.div_ceil(4) {
+            self.missed_bodies + 1
+        } else {
+            0
+        };
+        if self.missed_bodies >= 8 || self.wasted >= 8 {
+            self.current = if self.missed_bodies >= 8 {
+                Plan::Starts
+            } else {
+                self.current.lower()
+            };
+            self.missed_bodies = 0;
+            self.remaining = SETTLE;
+            self.up = true;
+            self.wasted = 0;
+            return;
+        }
+        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining != 0 {
+            return;
+        }
+        let higher = self.current.higher(self.lanes);
+        let candidate = if self.current == Plan::Ordered || (self.up && higher != self.current) {
+            higher
+        } else {
+            self.current.lower()
+        };
+        self.up = candidate == self.current.lower();
+        self.trial = Some(Trial {
+            candidate,
+            samples: 0,
+            first: 0.0,
+            gains: [0.0; PAIRS],
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_a_measured_win_then_rechecks_when_the_same_population_changes_work() {
+        let mut scheduler = Scheduler::default();
+        for _ in 0..60 {
+            let plan = scheduler.choose(3000, 4);
+            let ns = if plan == Plan::Ordered {
+                30_000_000
+            } else {
+                25_000_000
+            };
+            scheduler.observe(3000, ns, (0, 0), 0);
+        }
+        assert_eq!(scheduler.choose(3000, 4), Plan::Starts);
+        for _ in 0..130 {
+            let plan = scheduler.choose(3000, 4);
+            let ns = if plan == Plan::Ordered {
+                25_000_000
+            } else {
+                30_000_000
+            };
+            scheduler.observe(3000, ns, (0, 0), 0);
+        }
+        assert_eq!(scheduler.choose(3000, 4), Plan::Ordered);
+    }
+
+    #[test]
+    fn small_changes_and_a_single_stall_do_not_switch_the_schedule() {
+        let mut scheduler = Scheduler::default();
+        assert_eq!(scheduler.choose(6000, 8), Plan::Pursuits);
+        for i in 0..60 {
+            let plan = scheduler.choose(5979, 8);
+            let ns = if i == 24 {
+                300_000_000
+            } else if plan == Plan::Pursuits {
+                50_000_000
+            } else {
+                49_000_000
+            };
+            scheduler.observe(5979, ns, (0, 0), 5979);
+        }
+        assert_eq!(scheduler.choose(5979, 8), Plan::Pursuits);
+        assert_eq!(scheduler.choose(5979, 4), Plan::Starts);
+        assert_eq!(scheduler.choose(1000, 4), Plan::Ordered);
+        assert_eq!(scheduler.choose(8000, 1), Plan::Ordered);
+    }
+
+    #[test]
+    fn stale_results_back_off_and_a_different_load_discards_the_trial() {
+        let mut scheduler = Scheduler::default();
+        for _ in 0..8 {
+            assert_eq!(scheduler.choose(6000, 8), Plan::Pursuits);
+            scheduler.observe(6000, 50_000_000, (80, 5), 6000);
+        }
+        for _ in 0..8 {
+            assert_eq!(scheduler.choose(6000, 8), Plan::Bodies);
+            scheduler.observe(6000, 50_000_000, (0, 0), 0);
+        }
+        assert_eq!(scheduler.choose(6000, 8), Plan::Starts);
+        for _ in 0..28 {
+            scheduler.choose(6000, 8);
+            scheduler.observe(6000, 50_000_000, (0, 0), 6000);
+        }
+        assert_eq!(scheduler.choose(2600, 8), Plan::Ordered);
+        assert_eq!(scheduler.choose(6200, 8), Plan::Pursuits);
+    }
+}

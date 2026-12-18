@@ -18,6 +18,7 @@ pub enum PathMode {
     MeleeSerial,
     MeleeVerify,
     Starts,
+    StartsVerify,
     Filtered,
     FilteredVerify,
 }
@@ -32,6 +33,7 @@ impl PathMode {
                 | PathMode::Filtered
                 | PathMode::FilteredVerify
                 | PathMode::Starts
+                | PathMode::StartsVerify
         );
         let refresh = melee
             || matches!(
@@ -107,7 +109,7 @@ impl PathInputs<'_> {
             // The occasional random retry stays on the server. If this
             // prediction is skipped, a pending nav refresh can still qualify.
             if melee
-                && mode != PathMode::Starts
+                && !matches!(mode, PathMode::Starts | PathMode::StartsVerify)
                 && let Some(origin) = m.ai.goals.pursuit_origin_due()
                 && (!matches!(mode, PathMode::Filtered | PathMode::FilteredVerify)
                     || position(who).is_some_and(|p| {
@@ -193,6 +195,14 @@ impl Routes {
 }
 
 impl SeenGrid {
+    /// Observe reuse without draining the benchmark's per-tick counters.
+    pub fn path_usage(&self) -> (usize, usize) {
+        (
+            self.routes.requests.len(),
+            self.routes.hits.load(Ordering::Relaxed),
+        )
+    }
+
     pub fn path_stats(&self) -> (usize, usize) {
         (
             self.routes.requests.len(),
@@ -239,6 +249,7 @@ impl SeenGrid {
                 | PathMode::RefreshVerify
                 | PathMode::MeleeVerify
                 | PathMode::FilteredVerify
+                | PathMode::StartsVerify
         );
         let serial = matches!(
             mode,
@@ -306,7 +317,10 @@ impl SeenGrid {
         }
         if matches!(
             mode,
-            PathMode::Filtered | PathMode::FilteredVerify | PathMode::Starts
+            PathMode::Filtered
+                | PathMode::FilteredVerify
+                | PathMode::Starts
+                | PathMode::StartsVerify
         ) && routes.requests.len() < 32
         {
             routes.clear();

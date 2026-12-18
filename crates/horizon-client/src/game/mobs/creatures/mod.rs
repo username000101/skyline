@@ -7,6 +7,7 @@ pub(super) mod biome_facts;
 #[cfg(test)]
 mod borrowed_panic_tests;
 mod borrowed_tick;
+mod scheduler;
 mod breeding;
 mod combat_adaptations;
 #[cfg(test)]
@@ -250,6 +251,11 @@ impl<T> Drop for RemainingActions<'_, T> {
 /// Mob-system state owned by the game.
 #[derive(Default)]
 pub(super) struct Creatures {
+    schedulers: std::collections::HashMap<&'static str, scheduler::Scheduler>,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) scheduler_mode: Option<&'static str>,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) last_dispatch: &'static str,
     pub projectiles: horizon_client::join_seq::JoinList<Projectile, false>,
     /// The entities a family tells the mods ticked, kept between ticks
     /// (game/modding/native_ticks.rs).
@@ -1486,39 +1492,48 @@ impl Game<'_> {
     }
     /// Refresh climbing before the first push, including mobs that have just
     /// spawned or moved. Workers only read the pre-turn mobs and item tables.
-    fn prepare_creature_snapshot(&mut self, uuid: Option<[i32; 4]>) -> (Vec<Seen>, bool) {
+    fn prepare_creature_snapshot(
+        &mut self,
+        uuid: Option<[i32; 4]>,
+        plan: Option<scheduler::Plan>,
+    ) -> (Vec<Seen>, bool, bool) {
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
         if self.mobs.is_empty() {
-            return (snapshot, false);
+            return (snapshot, false, false);
         }
+        use horizon_client::mobs::{nav::PathMode, seen_grid::BodyMode};
+        use scheduler::Plan;
         #[cfg(feature = "mob-tick-bench")]
-        let fuse = !self.creatures.serial_collision_grid && self.mobs.len() >= 1024;
+        let (sweeps, terrain) = (self.creatures.parallel_sweeps, self.creatures.terrain_motion);
         #[cfg(feature = "mob-tick-bench")]
-        let sweeps = self.creatures.parallel_sweeps;
-        #[cfg(feature = "mob-tick-bench")]
-        let terrain = self.creatures.terrain_motion;
-        #[cfg(feature = "mob-tick-bench")]
-        let body_mode = self.creatures.body_mode;
-        #[cfg(feature = "mob-tick-bench")]
-        let path_mode = self.creatures.path_mode;
-        // The small factory lost time on the joined grid. Reserve the
-        // extra work for dense levels with an available helper pool.
+        let verify = self.creatures.scheduler_mode == Some("verify");
         #[cfg(not(feature = "mob-tick-bench"))]
-        let fuse = self.mobs.len() >= 4096;
-        #[cfg(not(feature = "mob-tick-bench"))]
-        let path_mode = fuse.then(|| {
-            use horizon_client::mobs::nav::PathMode;
-            // Keep active retries on the cursor unless both the expected
-            // batch and helper pool are large enough to amortize them.
-            if self.mobs.len() >= 6000 && horizon_client::parallel::lanes() >= 8 {
-                PathMode::Filtered
-            } else {
-                PathMode::Starts
+        let verify = false;
+        let (fuse, path_mode, body_mode) = match plan {
+            Some(plan) => {
+                let paths = match (plan, verify) {
+                    (Plan::Ordered, _) => None,
+                    (Plan::Pursuits, true) => Some(PathMode::FilteredVerify),
+                    (Plan::Pursuits, false) => Some(PathMode::Filtered),
+                    (_, true) => Some(PathMode::StartsVerify),
+                    (_, false) => Some(PathMode::Starts),
+                };
+                let bodies = plan.bodies().then_some(if verify {
+                    BodyMode::Verify
+                } else {
+                    BodyMode::Parallel
+                });
+                (plan != Plan::Ordered, paths, bodies)
             }
-        });
-        #[cfg(not(feature = "mob-tick-bench"))]
-        let body_mode = (fuse && horizon_client::parallel::lanes() >= 8)
-            .then_some(horizon_client::mobs::seen_grid::BodyMode::Parallel);
+            #[cfg(feature = "mob-tick-bench")]
+            None => (
+                !self.creatures.serial_collision_grid && self.mobs.len() >= 1024,
+                self.creatures.path_mode,
+                self.creatures.body_mode,
+            ),
+            #[cfg(not(feature = "mob-tick-bench"))]
+            None => (false, None, None),
+        };
         let mut index = std::mem::take(&mut self.creatures.tick_index);
         let mut grid = std::mem::take(&mut self.creatures.tick_grid);
         let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
@@ -1593,7 +1608,7 @@ impl Game<'_> {
         if ready {
             self.creatures.shared_collision_grids += 1;
         }
-        (snapshot, ready)
+        (snapshot, ready, parallel)
     }
 
     /// The entity phase of `tick_creatures`: every mob's tick, deaths, and the
@@ -1688,9 +1703,49 @@ impl Game<'_> {
         // A cloud's mob doses go just before the first mob that joined after it
         // (`potions/cloud_tick.rs`), so the walk is in join order.
         self.order_mobs_for_cloud_doses();
-        let (mut snapshot, grid_ready) = horizon_client::spans::time("creature_snapshot", || {
-            self.prepare_creature_snapshot(uuid)
+        let count = self.mobs.len();
+        let lanes = horizon_client::parallel::lanes();
+        #[cfg(feature = "mob-tick-bench")]
+        let (automatic, managed) = (
+            matches!(self.creatures.scheduler_mode, Some("adaptive" | "verify")),
+            self.creatures.scheduler_mode.is_some(),
+        );
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let (automatic, managed) = (true, true);
+        let eligible = count >= 2048
+            && lanes >= 4
+            && !horizon_threads::serial_tick_all()
+            && mod_api::__private::mods().is_empty();
+        let adaptive = automatic && eligible;
+        let plan = if adaptive {
+            let scheduler = self.creatures.schedulers.entry(level_id).or_default();
+            Some(scheduler.choose(count, lanes))
+        } else {
+            self.creatures.schedulers.remove(level_id);
+            managed.then(|| scheduler::Plan::initial(count, lanes))
+        };
+        // Include both the preparation cost and the resulting live work.
+        // On ordered trials the helper snapshot still runs without the grid.
+        let sample = adaptive.then(|| {
+            let grid = &self.creatures.tick_grid;
+            (
+                grid.path_usage().1,
+                grid.body_hits(),
+                std::time::Instant::now(),
+            )
         });
+        let (mut snapshot, grid_ready, shared) =
+            horizon_client::spans::time("creature_snapshot", || {
+                self.prepare_creature_snapshot(uuid, plan)
+            });
+        #[cfg(feature = "mob-tick-bench")]
+        if let Some(plan) = plan {
+            self.creatures.last_dispatch = if grid_ready {
+                plan.label()
+            } else {
+                "ordered"
+            };
+        }
         let mut events = std::mem::take(&mut self.creatures.event_buf);
         events.clear();
         let passenger_objects = self.retained_passenger_snapshot(uuid);
@@ -1767,6 +1822,23 @@ impl Game<'_> {
             level_id,
             round: &mut round,
         });
+        if let Some((before_paths, before_bodies, start)) = sample {
+            if shared && dispatch_panic.is_none() {
+                let elapsed = start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+                let grid = &self.creatures.tick_grid;
+                let (planned, hits) = grid.path_usage();
+                if let Some(scheduler) = self.creatures.schedulers.get_mut(level_id) {
+                    scheduler.observe(
+                        count,
+                        elapsed,
+                        (planned, hits.wrapping_sub(before_paths)),
+                        grid.body_hits().wrapping_sub(before_bodies),
+                    );
+                }
+            } else {
+                self.creatures.schedulers.remove(level_id);
+            }
+        }
         if dispatch_panic.is_some() {
             // The aborted pass never applies retention, including previously
             // finished despawn answers. Do not carry those into the retry.
@@ -2438,14 +2510,16 @@ impl Game<'_> {
                 .combat_lookups
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "mob-tick-bench")]
-            if matches!(
-                self.creatures.path_mode,
-                Some(
-                    horizon_client::mobs::nav::PathMode::RefreshVerify
-                        | horizon_client::mobs::nav::PathMode::MeleeVerify
-                        | horizon_client::mobs::nav::PathMode::FilteredVerify
+            if self.creatures.scheduler_mode == Some("verify")
+                || matches!(
+                    self.creatures.path_mode,
+                    Some(
+                        horizon_client::mobs::nav::PathMode::RefreshVerify
+                            | horizon_client::mobs::nav::PathMode::MeleeVerify
+                            | horizon_client::mobs::nav::PathMode::FilteredVerify
+                    )
                 )
-            ) {
+            {
                 assert_eq!(scan(), Some(slot as usize));
             }
             return Some(slot as usize);
