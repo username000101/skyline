@@ -32,6 +32,14 @@ The global control invalidates every mask on any chunk mutation.
 [Local mode](factory-125e441.md) checks section identity for each cached
 chunk and feet height, including mid-turn writes. Only the benchmark opts in.
 
+The [living environment trial](ticks-17d2cfd.md) uses the same snapshot
+scope to batch water and lava depths, eye immersion, fire contact and
+clearance in air. Indexed Rayon ranges preserve mob order. The server
+checks the slot, ID, bounds, eye height and world mutation cursor before
+reuse. Mounts, hooks and stale inputs use live queries. Recheck geometry
+after possible teleports and use full suffocation checks for non-air.
+Currents, damage, particles, RNG, AI and publication stay ordered.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items

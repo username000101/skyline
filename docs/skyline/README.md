@@ -26,6 +26,9 @@ median whole ticks by 1.96–5.08% against the server-grid control on two
 static fixtures. [Local invalidation on a moving factory](factory-125e441.md)
 cut mask builds by 78–83% relative to global invalidation. Test frame
 tails, changing registries and real mod interactions before game use.
+[Individual factory ticks and parallel environment checks](ticks-17d2cfd.md)
+show fewer dense eight-worker overruns and mixed four-worker results.
+Keep the batch experimental and profile the recurring tick 21 spike.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

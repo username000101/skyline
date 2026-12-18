@@ -32,7 +32,15 @@ the sample count, median and median absolute deviation (MAD) in microseconds.
 Speedup divides this report's one-worker median by its current row median.
 Delta compares each candidate median to the same row of the base. Positive
 values indicate longer execution. Variation across samples includes repeat
-noise within a process. These are batch statistics, unsuitable for frame tails.
+noise within a process. These batch statistics do not measure frame tails.
+
+Mob reports also store individual wall times and matching phase spans in
+`tick_samples_ns` with `tick_columns`. The timer includes factory movement,
+blocks, items, mobs and observations. It excludes warmup, trace hashing,
+span collection and reporting. Summary and comparison output give nearest
+rank p50, p95, p99, maximum, ticks above 50 ms and the slowest tick's
+nested spans. Avoid adding nested spans together. Older reports retain
+their batch statistics.
 
 | Exit | Meaning |
 |---|---|
@@ -126,6 +134,14 @@ scene resolver. The runner excludes verification from timing comparisons.
 The factory summary includes actual block writes, assembly crossings,
 press stops and releases. The `factory_motion` span includes fixture drive
 work and is already included in the whole tick.
+
+Use `--population 1500` (default) or `--population 6000` for the
+[tick latency workload](ticks-17d2cfd.md). Add `--bodies parallel` to
+batch living environment reads on the fused snapshot pool, or
+`--bodies serial` for a single-helper control. Omit the option for live
+reads. Use `--bodies verify` for live cross-checks outside timing
+comparisons. Batch modes require the fused grid and can be combined
+with `--terrain local`.
 
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
