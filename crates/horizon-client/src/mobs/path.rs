@@ -122,9 +122,9 @@ struct CachedChunk<'w> {
 /// are attached on the calling thread when constructing a live finder.
 #[derive(Clone, Copy)]
 pub(super) struct Terrain<'w> {
-    world: &'w super::World,
-    data: &'w super::MobData,
-    facts: &'w super::BlockFacts,
+    pub(super) world: &'w super::World,
+    pub(super) data: &'w super::MobData,
+    pub(super) facts: &'w super::BlockFacts,
     collision: &'w super::BlockCollisionRegistry<'w>,
     block_tags: &'w HashMap<String, HashSet<String>>,
     sea_level: i32,

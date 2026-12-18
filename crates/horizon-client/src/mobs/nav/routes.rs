@@ -14,6 +14,9 @@ pub enum PathMode {
     Refresh,
     RefreshSerial,
     RefreshVerify,
+    Melee,
+    MeleeSerial,
+    MeleeVerify,
 }
 
 type BlockWrite = ((i32, i32, i32), u32, u32);
@@ -24,6 +27,7 @@ pub struct PathInputs<'a> {
     catalog: &'a std::sync::Arc<horizon_world::attributes::entity::Catalog>,
     difficulty: u8,
     now: i64,
+    player: Option<Vec3>,
     writes: &'a [BlockWrite],
     cursor: (u64, u64),
 }
@@ -36,6 +40,10 @@ impl<'a> MobWorld<'a> {
             catalog: self.attributes,
             difficulty: self.difficulty.id,
             now: self.game_time,
+            player: self
+                .selected_player()
+                .filter(|p| p.alive)
+                .map(|p| p.position),
             writes: self.world.path_writes.as_deref().unwrap_or_default(),
             cursor: self.world.chunks.touch_cursor(),
         })
@@ -43,12 +51,12 @@ impl<'a> MobWorld<'a> {
 }
 
 enum Destination {
-    Pursue(u32),
+    Pursue(Who, bool),
     Refresh([i32; 3]),
 }
 
 impl PathInputs<'_> {
-    fn predict(&self, m: &Mob, refresh: bool) -> Option<Destination> {
+    fn predict(&self, m: &Mob, refresh: bool, melee: bool) -> Option<Destination> {
         let nav = &m.ai.nav;
         if m.extra.mount.is_some()
             || m.ai.navigation_redirect.is_some()
@@ -58,12 +66,15 @@ impl PathInputs<'_> {
             return None;
         }
         // Selectors run before navigation, and may replace even an active path.
-        if let Some(Who::Mob(id)) = m.ai.target
+        if let Some(who) = m.ai.target
+            && (who != Who::Player || (melee && self.player.is_some()))
             && (refresh || (m.on_ground && nav.is_done()))
-            && (super::super::dab::selector_tick(m) + 1 + i64::from(m.id)) % 2 == 0
-            && m.ai.goals.may_start_pursuit(self.now)
         {
-            return Some(Destination::Pursue(id));
+            let start = (super::super::dab::selector_tick(m) + 1 + i64::from(m.id)) % 2 == 0
+                && m.ai.goals.may_start_pursuit(self.now);
+            if start || (melee && m.ai.goals.may_resume_pursuit()) {
+                return Some(Destination::Pursue(who, !start));
+            }
         }
         if !refresh
             || nav.reach_range != 0
@@ -158,13 +169,24 @@ impl SeenGrid {
         let routes = &mut self.routes;
         routes.clear();
         routes.cursor = input.cursor;
-        routes.verify = matches!(mode, PathMode::Verify | PathMode::RefreshVerify);
-        let serial = matches!(mode, PathMode::Serial | PathMode::RefreshSerial);
-        let refresh = matches!(
+        routes.verify = matches!(
             mode,
-            PathMode::Refresh | PathMode::RefreshSerial | PathMode::RefreshVerify
+            PathMode::Verify | PathMode::RefreshVerify | PathMode::MeleeVerify
         );
-        let predict = |m: &Mob| input.predict(m, refresh);
+        let serial = matches!(
+            mode,
+            PathMode::Serial | PathMode::RefreshSerial | PathMode::MeleeSerial
+        );
+        let melee = matches!(
+            mode,
+            PathMode::Melee | PathMode::MeleeSerial | PathMode::MeleeVerify
+        );
+        let refresh = melee
+            || matches!(
+                mode,
+                PathMode::Refresh | PathMode::RefreshSerial | PathMode::RefreshVerify
+            );
+        let predict = |m: &Mob| input.predict(m, refresh, melee);
         let candidates: Vec<_> = if refresh && !serial {
             mobs.par_iter()
                 .with_min_len(256)
@@ -184,22 +206,42 @@ impl SeenGrid {
         let mut positions = FxHashMap::default();
         if candidates
             .iter()
-            .any(|(_, d)| matches!(d, Destination::Pursue(_)))
+            .any(|(_, d)| matches!(d, Destination::Pursue(Who::Mob(_), _)))
         {
             positions.extend(rows.iter().filter(|s| s.alive).map(|s| (s.id, s.position)));
         }
         for (i, destination) in candidates.into_iter().take(1024) {
             let m = &mobs[i];
+            let nav = &m.ai.nav;
             let goal = match destination {
-                Destination::Pursue(id) => {
-                    let Some(p) = positions.get(&id) else {
-                        continue;
+                Destination::Pursue(who, running) => {
+                    let position = match who {
+                        Who::Player => input.player,
+                        Who::Mob(id) => positions.get(&id).copied(),
                     };
-                    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+                    let Some(p) = position else { continue };
+                    let mut goal = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
+                    if melee && !nav.below_surface {
+                        if !input.terrain.world.loaded(goal[0], goal[2])
+                            || matches!(goal[1], i32::MIN | i32::MAX)
+                        {
+                            continue;
+                        }
+                        goal = Mob::ground_goal(input.terrain, goal);
+                    }
+                    // A running goal will reuse the current path before A*.
+                    if running
+                        && !nav.is_done()
+                        && nav.target_pos == Some(goal)
+                        && !nav.pending_recompute
+                        && !nav.delayed_recompute
+                    {
+                        continue;
+                    }
+                    goal
                 }
                 Destination::Refresh(p) => p,
             };
-            let nav = &m.ai.nav;
             let budget = (nav.max_visited_nodes as f32 * nav.max_visited_multiplier) as i32;
             if !(1..=1024).contains(&budget) {
                 continue;

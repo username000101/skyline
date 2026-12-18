@@ -312,14 +312,20 @@ impl Mob {
         }
     }
     /// GroundPathNavigation.findSurfacePosition.
-    fn surface_position(&self, w: &MobWorld, mut p: [i32; 3]) -> [i32; 3] {
+    fn surface_position(&self, w: &MobWorld, p: [i32; 3]) -> [i32; 3] {
+        Self::ground_goal(w.into(), p)
+    }
+    fn ground_goal(w: super::path::Terrain<'_>, mut p: [i32; 3]) -> [i32; 3] {
         let shape = w.world.shape;
         let min_y = shape.min_y;
         let max_y = shape.max_y() - 1;
         let air = |p: [i32; 3]| {
             !shape.contains_y(p[1]) || w.facts.is_air(w.world.block(p[0], p[1], p[2]))
         };
-        let solid = |p: [i32; 3]| shape.contains_y(p[1]) && w.solid(p[0], p[1], p[2]);
+        let solid = |p: [i32; 3]| {
+            shape.contains_y(p[1])
+                && w.data.state(w.world.block(p[0], p[1], p[2])).flags & super::data::SOLID != 0
+        };
         if air(p) {
             let mut q = [p[0], (p[1] - 1).min(max_y), p[2]];
             while q[1] >= min_y && air(q) {

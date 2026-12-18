@@ -53,6 +53,11 @@ pub trait Goal: std::fmt::Debug + Send + Sync {
         false
     }
 
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    fn pursuit_recalc_due(&self) -> bool {
+        false
+    }
+
     fn flags(&self) -> u8;
     /// A goal that draws its first start delay in its constructor (a schooling fish's
     /// `FollowFlockLeaderGoal`): the delay again, when the mob's random is seeded afterwards.
@@ -127,6 +132,13 @@ impl GoalSelector {
         self.goals
             .iter()
             .any(|g| !g.running && g.goal.pursuit_due(now))
+    }
+
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(super) fn may_resume_pursuit(&self) -> bool {
+        self.goals
+            .iter()
+            .any(|g| g.running && g.goal.pursuit_recalc_due())
     }
 
     pub fn add(&mut self, priority: i32, goal: impl Goal + 'static) {
@@ -1544,6 +1556,13 @@ impl Goal for MeleeAttack {
     #[cfg(any(test, feature = "mob-sweeps"))]
     fn pursuit_due(&self, now: i64) -> bool {
         now.saturating_sub(self.last_check) >= Self::CHECK_INTERVAL
+    }
+
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    fn pursuit_recalc_due(&self) -> bool {
+        // tick decrements first, even on a reduced selector turn. Visibility,
+        // target movement and the random retry remain live decisions.
+        self.recalc <= 1
     }
 
     goal_clone!();
@@ -4559,6 +4578,58 @@ mod melee_continue_tests {
         assert!(goals.may_start_pursuit(143));
         goals.goals[0].running = true;
         assert!(!goals.may_start_pursuit(144));
+    }
+
+    #[test]
+    fn melee_replans_across_a_chunk_edge_on_the_last_countdown_tick() {
+        use crate::mobs::{nav::PathMode, seen_grid::SeenGrid};
+        with_test_world(&[], |w, types| {
+            let block = |name| w.registry.default_state(name).unwrap();
+            let mut world = crate::world::World::new(block("minecraft:air"), 0);
+            for x in [-1, 0] {
+                world
+                    .chunks
+                    .insert((x, 0), Arc::new(crate::chunk::Chunk::empty(x, 0)));
+            }
+            for x in -3..=4 {
+                world.set(x, 63, 1, block("minecraft:stone")).unwrap();
+            }
+            let kind = Arc::new(types.types["minecraft:zombie"].clone());
+            let mut mobs: Vec<_> = (1..=128)
+                .map(|id| {
+                    let mut m = Mob::new(id, kind.clone(), Vec3::new(-1.5, 64.0, 1.5), 0.0);
+                    m.on_ground = true;
+                    m.ai.target = Some(Who::Player);
+                    let mut attack = MeleeAttack::new(1.0, true);
+                    attack.recalc = 1;
+                    m.ai.goals = GoalSelector::default();
+                    m.ai.goals.add(1, attack);
+                    m.ai.goals.goals[0].running = true;
+                    m
+                })
+                .collect();
+            let mut grid = SeenGrid::default();
+            let view = MobWorld {
+                world: &world,
+                game_time: 21,
+                player: Some(test_player(Vec3::new(2.5, 66.0, 1.5))),
+                ..w.clone()
+            };
+            grid.prepare_paths(&mobs, &[], view.path_inputs().unwrap(), PathMode::MeleeVerify);
+            let mut live = MobWorld {
+                others_grid: Some(&grid),
+                ..view
+            };
+            for (i, x) in [2, 4].into_iter().enumerate() {
+                live.player = Some(test_player(Vec3::new(f64::from(x) + 0.5, 66.0, 1.5)));
+                let m = &mut mobs[i];
+                let mut goals = std::mem::take(&mut m.ai.goals);
+                tick(&mut goals, m, &live);
+                assert_eq!(m.ai.nav.target_pos, Some([x, 64, 1]));
+                assert!(m.ai.nav.path.as_ref().unwrap().reached);
+                assert_eq!(grid.path_stats().1, usize::from(i == 0));
+            }
+        });
     }
 
     /// Tick one `<MeleeAttack>` goal through the real selector.
