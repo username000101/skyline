@@ -391,6 +391,9 @@ fn reset_fixture(
         Ok("refresh") => Some(PathMode::Refresh),
         Ok("refresh-serial") => Some(PathMode::RefreshSerial),
         Ok("refresh-verify") => Some(PathMode::RefreshVerify),
+        Ok("melee") => Some(PathMode::Melee),
+        Ok("melee-serial") => Some(PathMode::MeleeSerial),
+        Ok("melee-verify") => Some(PathMode::MeleeVerify),
         Err(std::env::VarError::NotPresent) => None,
         _ => return Err("Invalid MOB_TICK_BENCH_PATHS mode".into()),
     };

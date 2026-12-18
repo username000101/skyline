@@ -506,7 +506,8 @@ def turn_samples(report, tick=None):
 
 MOB_SCENES = ("flat", "contacts", "factory")
 BODY_MODES = ("serial", "parallel", "verify")
-PATH_MODES = BODY_MODES + ("refresh", "refresh-serial", "refresh-verify")
+PATH_MODES = BODY_MODES + ("refresh", "refresh-serial", "refresh-verify",
+                           "melee", "melee-serial", "melee-verify")
 TICK_COLUMNS = ["total", "factory_motion", "tick_blocks", "tick_mobs",
                 "creature_snapshot", "creature_prepare", "creature_loop"]
 
@@ -607,7 +608,7 @@ def compare(base, candidate):
     before, state = analyze(base)
     after, current = analyze(candidate)
     if base["suite"] == "mobs":
-        require(all(r["records"][0]["raw"].get(key) not in ("verify", "refresh-verify")
+        require(all(r["records"][0]["raw"].get(key) not in ("verify", "refresh-verify", "melee-verify")
                     for r in (base, candidate) for key in ("body_mode", "path_mode")),
                 "Verification timings are not performance samples")
         require(all(r["records"][0]["raw"].get("terrain_motion") not in ("verify", "local-verify")

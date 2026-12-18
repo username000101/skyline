@@ -2419,7 +2419,10 @@ impl Game<'_> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if matches!(
                 self.creatures.path_mode,
-                Some(horizon_client::mobs::nav::PathMode::RefreshVerify)
+                Some(
+                    horizon_client::mobs::nav::PathMode::RefreshVerify
+                        | horizon_client::mobs::nav::PathMode::MeleeVerify
+                )
             ) {
                 assert_eq!(scan(), Some(slot as usize));
             }
