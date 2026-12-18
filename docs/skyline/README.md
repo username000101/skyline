@@ -20,7 +20,8 @@ The [collision grid experiment](collision-d77eaa1.md) stays in the benchmark.
 It slowed preparation at 1,500 mobs and gave mixed tick times at 6,000.
 [Fusing the grid with the snapshot and planning movement sweeps](sweeps-db5eac0.md)
 preserved fixture outcomes. Neither trial consistently improved whole ticks.
-Both remain confined to the benchmark.
+Sweeps remain confined to the benchmark. The later dense tick path
+builds the grid alongside the identity index.
 [Parallel terrain checks for grounded movement](terrain-ca2dc84.md) reduced
 median whole ticks by 1.96–5.08% against the server-grid control on two
 static fixtures. [Local invalidation on a moving factory](factory-125e441.md)
@@ -30,10 +31,14 @@ tails, changing registries and real mod interactions before game use.
 show fewer dense eight-worker overruns and mixed four-worker results.
 The [tick 21 profile and ground pursuit trial](routes-4c8a88c.md)
 found a burst of A* requests. The [caller and event profile](refresh-2c671b7.md)
-led to parallel navigation refreshes and checked combat lookups. Keep
-both experimental. [Melee pursuit planning](melee-ae6e508.md) reduced
+led to parallel navigation refreshes and checked combat lookups.
+[Melee pursuit planning](melee-ae6e508.md) reduced
 the dense tick 21 peak but produced many unused paths on later ticks.
-Next compare movement-filtered retries with start-only planning.
+[Entity tick integration](entities-a495c46.md) enables checked combat
+slots in game and limits additional snapshot jobs by population and
+available lanes. The movement filter cut dense preparations by 54.5%.
+Validate the cutoffs on additional CPUs and in playable worlds before
+expanding dispatch. Keep terrain masks and swept candidates opt-in.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

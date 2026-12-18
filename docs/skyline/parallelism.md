@@ -17,12 +17,19 @@ tick helpers build the initial ordered snapshot. All writes and repairs
 finish before the cursor starts. The turn dependencies below still apply.
 
 The [first grid experiment](collision-d77eaa1.md) used a second join.
-The [current benchmark](sweeps-db5eac0.md) builds the grid on a snapshot
+The [fused experiment](sweeps-db5eac0.md) builds the grid on a snapshot
 worker after the ordered collection finishes, in the same scope as climbing.
 The caller repairs changed slots and builds the remaining indexes. Optional
-movement sweeps use conservative candidate sets. The game still builds
-the grid on the server. Turns see immediate grid updates and callback
-repairs remain ordered.
+movement sweeps use conservative candidate sets. Turns see immediate
+grid updates and callback repairs remain ordered.
+
+The [game dispatch](entities-a495c46.md) builds both grid and ID index
+in the shared snapshot scope from 4096 mobs with four or more lanes.
+The existing no-mod and helper availability checks apply. The ordered
+fallback builds both indexes on the server. Dense jobs include pursuit
+starts and ground refreshes, plus body measurements from eight lanes.
+From 6000 mobs with at least eight lanes, also predict retries for
+moving targets. No job advances a goal or consumes random numbers.
 
 The [terrain experiment](terrain-ca2dc84.md) divides immutable floor and
 clearance checks by chunk and feet height within the snapshot scope.
@@ -57,7 +64,7 @@ pursuits take priority. Preserve input order for the 1024-candidate
 cap. The server checks the terrain cursor, body, destination, horizontal
 step cost and search limits before reuse. A miss runs the usual search.
 Selector decisions, RNG and navigation updates remain ordered. Deferred
-combat uses a separate optional ID lookup with live slot validation.
+combat reuses the tick ID index with live slot validation.
 
 [Melee planning](melee-ae6e508.md) also handles a running pursuit when
 its timer is at most one, including reduced selector turns. A player

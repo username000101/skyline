@@ -178,6 +178,13 @@ ground surface adjustment and running attack retries. Compare with
 setting. `--paths melee-verify` checks each reused result against
 live A* and also verifies indexed hits when enabled.
 
+The [integrated tick trials](entities-a495c46.md) use `--paths starts`
+for starts plus ground refreshes and `--paths filtered` to include
+active pursuits with a moving target or an unset previous position.
+Use `--paths filtered-verify` to check reuse and exclude those times
+from comparisons. Game cutoffs do not constrain explicit benchmark
+requests. Select `--indexed-hits` and body preparation independently.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.
