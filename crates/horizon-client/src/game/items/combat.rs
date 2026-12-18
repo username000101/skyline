@@ -1775,6 +1775,7 @@ mod pet_credit_tests {
             // A guest's view of a hit on the host: the host's body is
             // swapped out, so their id resolves through the identity the
             // view carries for them.
+            crate::game::native_guest_turn_tests::place_host(game);
             let host_id = u32::try_from(game.player.as_ref().unwrap().entity_id).unwrap();
             let host_uuid = game.level.ensure_player_uuid();
             game.as_guest(13, |g| {
