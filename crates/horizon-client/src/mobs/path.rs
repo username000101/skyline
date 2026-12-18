@@ -57,7 +57,7 @@ impl<'a> FireTag<'a> {
     }
 
     #[inline]
-    fn contains(&self, w: &MobWorld<'_>, state: BlockStateId, flags: u8) -> bool {
+    fn contains(&self, w: &PathView<'_>, state: BlockStateId, flags: u8) -> bool {
         match self {
             Self::Vanilla => flags & data::ADJ_VANILLA_FIRE != 0,
             Self::Empty => false,
@@ -118,7 +118,56 @@ struct CachedChunk<'w> {
     chunk: Option<&'w Chunk>,
 }
 
-impl MobWorld<'_> {
+/// Only immutable terrain inputs cross the worker boundary. Hook references
+/// are attached on the calling thread when constructing a live finder.
+#[derive(Clone, Copy)]
+pub(super) struct Terrain<'w> {
+    world: &'w super::World,
+    data: &'w super::MobData,
+    facts: &'w super::BlockFacts,
+    collision: &'w super::BlockCollisionRegistry<'w>,
+    block_tags: &'w HashMap<String, HashSet<String>>,
+    sea_level: i32,
+}
+
+impl<'w> From<&MobWorld<'w>> for Terrain<'w> {
+    fn from(w: &MobWorld<'w>) -> Self {
+        Self {
+            world: w.world,
+            data: w.data,
+            facts: w.facts,
+            collision: w.collision,
+            block_tags: w.block_tags,
+            sea_level: w.sea_level,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PathView<'w> {
+    terrain: Terrain<'w>,
+    mob_hooks: Option<&'w dyn super::MobHooks>,
+}
+
+impl<'w> std::ops::Deref for PathView<'w> {
+    type Target = Terrain<'w>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.terrain
+    }
+}
+
+impl PathView<'_> {
+    fn no_collision(&self, bounds: Aabb) -> bool {
+        crate::collisions::SceneCollisions {
+            world: self.world,
+            binding: self.collision,
+            subject: None,
+        }
+        .unobstructed(bounds)
+        .unwrap_or(false)
+    }
+
     #[inline]
     fn classify_state_resolved(
         &self,
@@ -146,74 +195,6 @@ impl MobWorld<'_> {
                 self.classify_state_resolved(state, pos, resolved)
             })
     }
-    pub fn path_type_from_state(&self, x: i32, y: i32, z: i32) -> PathType {
-        self.world.cached_path_type(BlockPos::new(x, y, z), || {
-            let state = self.world.block(x, y, z);
-            self.mob_hooks
-                .and_then(|hooks| hooks.block_path_type(state, [x, y, z]))
-                .unwrap_or_else(|| self.data.path_type(state))
-        })
-    }
-    /// WalkNodeEvaluator.getPathTypeStatic.
-    /// A mod's supplied path is classified through here, so every block step
-    /// saturates: a finite coordinate at `i32::MIN` or `i32::MAX` is never
-    /// refused, and never overflows a checked build either (arismoko/horizon#4443).
-    ///
-    /// Keep raw lookups in vanilla order, including after silent writes
-    /// followed by eviction. Only the final neighbour scan is memoized.
-    pub fn path_type_static(&self, x: i32, y: i32, z: i32) -> PathType {
-        self.path_type_static_given(x, y, z, None)
-    }
-    /// [`Self::path_type_static`] for a cell whose state the caller already
-    /// fetched (and has not let change since): the classification compute
-    /// reads that state instead of looking the cell up again. The cache key,
-    /// the hooks asked and the neighbour scan are the same.
-    pub fn path_type_static_with_state(
-        &self,
-        x: i32,
-        y: i32,
-        z: i32,
-        state: BlockStateId,
-    ) -> PathType {
-        self.path_type_static_given(x, y, z, Some(state))
-    }
-    fn path_type_static_given(
-        &self,
-        x: i32,
-        y: i32,
-        z: i32,
-        given: Option<BlockStateId>,
-    ) -> PathType {
-        let t = match given {
-            Some(state) => self.world.cached_path_type(BlockPos::new(x, y, z), || {
-                self.mob_hooks
-                    .and_then(|hooks| hooks.block_path_type(state, [x, y, z]))
-                    .unwrap_or_else(|| self.data.path_type(state))
-            }),
-            None => self.path_type_from_state(x, y, z),
-        };
-        if t == PathType::Open && y > self.world.bottom_y() {
-            match self.path_type_from_state(x, y.saturating_sub(1), z) {
-                PathType::Open | PathType::Water | PathType::Lava | PathType::Walkable => {
-                    PathType::Open
-                }
-                PathType::Fire => PathType::Fire,
-                PathType::Damaging => PathType::Damaging,
-                PathType::StickyHoney => PathType::StickyHoney,
-                PathType::PowderSnow => PathType::OnTopOfPowderSnow,
-                PathType::DamageCautious => PathType::DamageCautious,
-                PathType::Trapdoor => PathType::OnTopOfTrapdoor,
-                _ if self.caches_walk_path_type(&FireTag::of(self.block_tags)) => self
-                    .world
-                    .cached_static_path_type(BlockPos::new(x, y, z), || {
-                        self.check_neighbours(x, y, z, PathType::Walkable)
-                    }),
-                _ => self.check_neighbours(x, y, z, PathType::Walkable),
-            }
-        } else {
-            t
-        }
-    }
     /// Whether the static walk type depends only on blocks (no positional
     /// path-type hooks and the exact vanilla `#minecraft:fire` tag).
     fn caches_walk_path_type(&self, fire_tag: &FireTag<'_>) -> bool {
@@ -221,16 +202,6 @@ impl MobWorld<'_> {
             && !self
                 .mob_hooks
                 .is_some_and(|hooks| hooks.positional_path_type_hooks())
-    }
-    /// WalkNodeEvaluator.checkNeighbourBlocks: the first neighbour that gives a node a type
-    /// (`getAdjacentBlockPathType`) decides it. The neighbour step saturates, so a
-    /// node at the edge of the `i32` range still reads its eight neighbours (arismoko/horizon#4443).
-    pub fn check_neighbours(&self, x: i32, y: i32, z: i32, t: PathType) -> PathType {
-        let resolved = self.data.resolved_states(self.facts);
-        let fire_tag = FireTag::of(self.block_tags);
-        self.check_neighbours_with([x, y, z], t, resolved, &fire_tag, |bx, by, bz| {
-            self.world.block(bx, by, bz)
-        })
     }
     #[inline]
     fn check_neighbours_with(
@@ -309,6 +280,99 @@ impl MobWorld<'_> {
             _ => false,
         }
     }
+}
+
+impl<'w> MobWorld<'w> {
+    fn path_view(&self) -> PathView<'w> {
+        PathView {
+            terrain: self.into(),
+            mob_hooks: self.mob_hooks,
+        }
+    }
+
+    pub fn path_type_from_state(&self, x: i32, y: i32, z: i32) -> PathType {
+        self.world.cached_path_type(BlockPos::new(x, y, z), || {
+            let state = self.world.block(x, y, z);
+            self.mob_hooks
+                .and_then(|hooks| hooks.block_path_type(state, [x, y, z]))
+                .unwrap_or_else(|| self.data.path_type(state))
+        })
+    }
+    /// WalkNodeEvaluator.getPathTypeStatic.
+    /// A mod's supplied path is classified through here, so every block step
+    /// saturates: a finite coordinate at `i32::MIN` or `i32::MAX` is never
+    /// refused, and never overflows a checked build either (arismoko/horizon#4443).
+    ///
+    /// Keep raw lookups in vanilla order, including after silent writes
+    /// followed by eviction. Only the final neighbour scan is memoized.
+    pub fn path_type_static(&self, x: i32, y: i32, z: i32) -> PathType {
+        self.path_type_static_given(x, y, z, None)
+    }
+    /// [`Self::path_type_static`] for a cell whose state the caller already
+    /// fetched (and has not let change since): the classification compute
+    /// reads that state instead of looking the cell up again. The cache key,
+    /// the hooks asked and the neighbour scan are the same.
+    pub fn path_type_static_with_state(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        state: BlockStateId,
+    ) -> PathType {
+        self.path_type_static_given(x, y, z, Some(state))
+    }
+    fn path_type_static_given(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        given: Option<BlockStateId>,
+    ) -> PathType {
+        let t = match given {
+            Some(state) => self.world.cached_path_type(BlockPos::new(x, y, z), || {
+                self.mob_hooks
+                    .and_then(|hooks| hooks.block_path_type(state, [x, y, z]))
+                    .unwrap_or_else(|| self.data.path_type(state))
+            }),
+            None => self.path_type_from_state(x, y, z),
+        };
+        if t == PathType::Open && y > self.world.bottom_y() {
+            match self.path_type_from_state(x, y.saturating_sub(1), z) {
+                PathType::Open | PathType::Water | PathType::Lava | PathType::Walkable => {
+                    PathType::Open
+                }
+                PathType::Fire => PathType::Fire,
+                PathType::Damaging => PathType::Damaging,
+                PathType::StickyHoney => PathType::StickyHoney,
+                PathType::PowderSnow => PathType::OnTopOfPowderSnow,
+                PathType::DamageCautious => PathType::DamageCautious,
+                PathType::Trapdoor => PathType::OnTopOfTrapdoor,
+                _ if self
+                    .path_view()
+                    .caches_walk_path_type(&FireTag::of(self.block_tags)) =>
+                {
+                    self.world
+                        .cached_static_path_type(BlockPos::new(x, y, z), || {
+                            self.check_neighbours(x, y, z, PathType::Walkable)
+                        })
+                }
+                _ => self.check_neighbours(x, y, z, PathType::Walkable),
+            }
+        } else {
+            t
+        }
+    }
+    /// WalkNodeEvaluator.checkNeighbourBlocks: the first neighbour that gives a node a type
+    /// (`getAdjacentBlockPathType`) decides it. The neighbour step saturates, so a
+    /// node at the edge of the `i32` range still reads its eight neighbours (arismoko/horizon#4443).
+    pub fn check_neighbours(&self, x: i32, y: i32, z: i32, t: PathType) -> PathType {
+        let resolved = self.data.resolved_states(self.facts);
+        let fire_tag = FireTag::of(self.block_tags);
+        self.path_view()
+            .check_neighbours_with([x, y, z], t, resolved, &fire_tag, |bx, by, bz| {
+                self.world.block(bx, by, bz)
+            })
+    }
     /// WalkNodeEvaluator.getFloorLevel(level, pos). Saturating, as the
     /// neighbour step is: a follower asking under a node at `i32::MIN` lands on
     /// the same block instead of overflowing (arismoko/horizon#4443).
@@ -319,7 +383,7 @@ impl MobWorld<'_> {
 }
 
 /// The parts of a mob the node evaluators read (`Mob` accessors at prepare time).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PathMob {
     pub position: Vec3,
     pub width: f32,
@@ -563,7 +627,7 @@ thread_local! {
 
 /// One pathfinding query: the node arena, open set and per-query caches.
 pub struct Finder<'a, 'w> {
-    w: &'a MobWorld<'w>,
+    w: PathView<'w>,
     mob: &'a PathMob,
     eval: Evaluator,
     nodes: Vec<Node>,
@@ -684,6 +748,22 @@ fn resolve_bb_mask(
 
 impl<'a, 'w> Finder<'a, 'w> {
     pub fn new(w: &'a MobWorld<'w>, mob: &'a PathMob, eval: Evaluator) -> Self {
+        Self::from_view(w.path_view(), mob, eval)
+    }
+
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(super) fn walking(terrain: Terrain<'w>, mob: &'a PathMob) -> Self {
+        Self::from_view(
+            PathView {
+                terrain,
+                mob_hooks: None,
+            },
+            mob,
+            Evaluator::Walk,
+        )
+    }
+
+    fn from_view(w: PathView<'w>, mob: &'a PathMob, eval: Evaluator) -> Self {
         let (nodes, index, heap, types, statics, collisions) = TLS_BUFFERS.with(|cell| {
             if let Ok(mut buf) = cell.try_borrow_mut() {
                 buf.clear();
@@ -2671,7 +2751,7 @@ mod tests {
                             let facts = view.facts.get(state);
                             let flags = data::adjacent_flags_for_facts(facts);
                             assert_eq!(
-                                finder.fire_tag.contains(&view, state, flags),
+                                finder.fire_tag.contains(&view.path_view(), state, flags),
                                 view.has_tag("minecraft:fire", &facts.name),
                                 "state {id} under fire tag [{name}]"
                             );

@@ -34,6 +34,8 @@ const DENSE_CELLS_PER_ENTRY: usize = 4;
 #[derive(Default)]
 pub struct SeenGrid {
     #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(crate) routes: super::nav::Routes,
+    #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) bodies: bodies::Bodies,
     #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) sweeps: sweeps::Sweeps,
@@ -87,6 +89,7 @@ impl SeenGrid {
         {
             self.sweeps.clear();
             self.bodies.clear();
+            self.routes.clear();
             self.terrain.active = false;
         }
         self.clear_lookup();
