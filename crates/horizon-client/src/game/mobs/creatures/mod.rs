@@ -1506,7 +1506,16 @@ impl Game<'_> {
         #[cfg(not(feature = "mob-tick-bench"))]
         let fuse = self.mobs.len() >= 4096;
         #[cfg(not(feature = "mob-tick-bench"))]
-        let path_mode = fuse.then_some(horizon_client::mobs::nav::PathMode::Filtered);
+        let path_mode = fuse.then(|| {
+            use horizon_client::mobs::nav::PathMode;
+            // Keep active retries on the cursor unless both the expected
+            // batch and helper pool are large enough to amortize them.
+            if self.mobs.len() >= 6000 && horizon_client::parallel::lanes() >= 8 {
+                PathMode::Filtered
+            } else {
+                PathMode::Starts
+            }
+        });
         #[cfg(not(feature = "mob-tick-bench"))]
         let body_mode = (fuse && horizon_client::parallel::lanes() >= 8)
             .then_some(horizon_client::mobs::seen_grid::BodyMode::Parallel);
