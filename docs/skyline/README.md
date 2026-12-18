@@ -29,8 +29,10 @@ tails, changing registries and real mod interactions before game use.
 [Individual factory ticks and parallel environment checks](ticks-17d2cfd.md)
 show fewer dense eight-worker overruns and mixed four-worker results.
 The [tick 21 profile and ground pursuit trial](routes-4c8a88c.md)
-found a burst of A* requests. Keep both batches experimental. Measure
-remaining path callers and post-loop work before widening dispatch.
+found a burst of A* requests. The [caller and event profile](refresh-2c671b7.md)
+led to parallel navigation refreshes and checked combat lookups. Keep
+both experimental. Next, separate expensive melee start checks from
+active pursuits and measure how often their targets change before use.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

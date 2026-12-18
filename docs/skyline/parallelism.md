@@ -48,6 +48,17 @@ the server. The shared block path cache requires update notifications.
 Reordering queries around raw writes can expose stale entries even if
 the world did not change during the worker pass.
 
+The [refresh experiment](refresh-2c671b7.md) also considers active
+walk paths. Workers select candidates from immutable state and run
+independent searches. After the strict 20-tick cooldown, pending or
+delayed recomputations qualify directly. Up to 512 block writes can
+also predict a refresh. This limit affects speculation only. Eligible
+pursuits take priority. Preserve input order for the 1024-candidate
+cap. The server checks the terrain cursor, body, destination, horizontal
+step cost and search limits before reuse. A miss runs the usual search.
+Selector decisions, RNG and navigation updates remain ordered. Deferred
+combat uses a separate optional ID lookup with live slot validation.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items

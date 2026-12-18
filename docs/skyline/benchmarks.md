@@ -161,6 +161,17 @@ on the cursor and is excluded from timing comparisons. Per-tick
 can be used multiple times. Factory runs since df3ece8 notify the
 path cache of moving blocks. Repeat the control when changing versions.
 
+Use [`--paths refresh`](refresh-2c671b7.md) to include active walk
+paths and parallelize candidate selection. `refresh-serial` uses one
+helper for the expanded batch. `--indexed-hits` independently enables
+validated slot lookups during deferred combat. Combine it with
+`--paths refresh-verify` to check accepted paths and indexed lookups
+against the ordered implementations. `combat_lookups` counts validated
+index hits. With `--turn-profile`, inspect `summary FILE --turn-ticks
+20 21 22`. Each repeat's `work` rows include ordered `searches`
+(calls, heap pops, max pops in one search, ns), `events` (calls, ns)
+and `post_ns` by stage. Event handlers are inside dispatch.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.
