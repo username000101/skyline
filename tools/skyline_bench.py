@@ -401,12 +401,15 @@ def check_movement(repeat, descent=None, ticks=80):
                 and (descent != "reference" or fast == 0), "Invalid descent measurements")
 
 
-def turn_samples(report):
+def turn_samples(report, tick=None):
     """Pool per-repeat exclusive times separately from uninstrumented workloads."""
     pool = {}
     phases = None
+    sampled = None
     for record in report["records"]:
         w = record["workers"]
+        ticks = record["raw"]["ticks_per_repeat"]
+        require(tick is None or 1 <= tick <= ticks, "Tick outside measured range")
         for repeat in record["raw"]["repeats_detail"]:
             profile = repeat["turn_profile"]
             if phases is None:
@@ -417,7 +420,19 @@ def turn_samples(report):
                 ns, calls = row["ns_per_tick"], row["calls"]
                 require(type(ns) in (float, int) and math.isfinite(ns) and ns >= 0
                         and type(calls) is int and calls >= 0, "Invalid turn sample")
-                pool.setdefault((w, phase), []).append(ns)
+                if sampled is None:
+                    sampled = "samples" in row
+                require(sampled == ("samples" in row), "Incomplete turn samples")
+                if sampled:
+                    values = row["samples"]
+                    require(len(values) == ticks and all(
+                        len(pair) == 2 and all(type(x) is int and x >= 0 for x in pair)
+                        for pair in values), "Invalid turn tick")
+                    require(sum(x for x, _ in values) == round(ns * ticks)
+                            and sum(c for _, c in values) == calls, "Inconsistent turn totals")
+                require(tick is None or sampled, "No individual turn samples")
+                value = ns if tick is None else row["samples"][tick - 1][0]
+                pool.setdefault((w, phase), []).append(value)
                 total += ns
             require(0 < total <= repeat["total_ns_per_tick"], "Invalid exclusive time sum")
             check_movement(repeat, report.get("descent"), record["raw"]["ticks_per_repeat"])
@@ -570,6 +585,7 @@ def main(argv=None):
     run.add_argument("--resources", type=Path, default=lab.RESOURCES)
     summary = sub.add_parser("summary")
     summary.add_argument("input", type=Path)
+    summary.add_argument("--turn-ticks", type=int, nargs="+", help="One-based measured ticks")
     diff = sub.add_parser("compare", help="Positive deltas mean slower")
     diff.add_argument("base", type=Path)
     diff.add_argument("input", type=Path)
@@ -619,6 +635,15 @@ def main(argv=None):
                   f"first-tick steps {counts['cross_chunk_steps']}")
         if isinstance(report, dict) and report.get("turn_profile") and args.action != "compare":
             show_turns(report)
+        if getattr(args, "turn_ticks", None):
+            require(report.get("turn_profile"), "Expected a turn profile")
+            for tick in args.turn_ticks:
+                print(f"Tick {tick}, median exclusive ms and call count")
+                for (width, phase), samples in sorted(turn_samples(report, tick).items()):
+                    calls = [r["turn_profile"][phase]["samples"][tick - 1][1]
+                             for item in report["records"] if item["workers"] == width
+                             for r in item["raw"]["repeats_detail"]]
+                    print(f"{width:2} {phase:18} {median(samples)/1e6:9.4f} {median(calls):8g}")
     except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError,
             subprocess.SubprocessError) as error:
         print(f"skyline_bench: {error}", file=sys.stderr)

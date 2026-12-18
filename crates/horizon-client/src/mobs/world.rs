@@ -720,6 +720,8 @@ impl MobWorld<'_> {
     }
     /// The same for a viewer standing at `feet_y` (its collision context).
     pub fn line_of_sight_for(&self, feet_y: Option<f64>, from_eye: Vec3, to: Vec3) -> bool {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::Sight);
         let d =
             (to.x - from_eye.x).powi(2) + (to.y - from_eye.y).powi(2) + (to.z - from_eye.z).powi(2);
         if d > 128.0 * 128.0 {
@@ -824,6 +826,8 @@ impl MobWorld<'_> {
     /// The other mobs whose boxes may meet `area` (callers test the boxes),
     /// in snapshot order: through the grid when there is one, else all.
     pub fn others_near(&self, area: Aabb) -> NearIter<'_> {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::Spatial);
         let mut buf = NEAR_BUF_POOL.with(|pool| {
             pool.try_borrow_mut()
                 .ok()
@@ -896,6 +900,8 @@ impl MobWorld<'_> {
         species: &[Species],
         pred: impl Fn(&Seen) -> bool + 's,
     ) -> impl Iterator<Item = &'s Seen> + 's {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::Spatial);
         /// More slots than this and the grid's few cells are the cheaper read.
         const MOST_SLOTS: usize = 512;
         let Some(index) = self.species_slots else {
@@ -973,6 +979,8 @@ impl MobWorld<'_> {
         range: f64,
         pred: impl Fn(&Seen) -> bool + 's,
     ) -> NearbyIter<'s> {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::Spatial);
         // A position within `range` puts the box's bottom face in this area
         // (one block wider, as the box test is strict).
         let r = range + 1.0;

@@ -340,6 +340,8 @@ impl SeenGrid {
     }
     /// Whether any entry passing `hit` sits in columns overlapping `area` (zero allocations).
     pub fn any_in(&self, area: Aabb, entries: usize, mut hit: impl FnMut(u32) -> bool) -> bool {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::GridQuery);
         let Some((lo, hi)) = self.admission(area) else {
             return (0..entries as u32).any(hit);
         };
@@ -359,6 +361,8 @@ impl SeenGrid {
     /// columns than the grid has entries (at least 64), or is not finite:
     /// scan them all.
     pub fn candidates(&self, area: Aabb, out: &mut Vec<u32>) -> bool {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::GridQuery);
         out.clear();
         // A box meets `area` only if its minimum corner is below area.max
         // and within `reach` (plus a margin for rounding) of area.min.

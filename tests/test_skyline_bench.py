@@ -33,6 +33,23 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_turn_ticks_select_individual_samples_and_validate_totals(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        report["turn_profile"] = True
+        for record in report["records"]:
+            for repeat in record["raw"]["repeats_detail"]:
+                samples = [[0, 0]] * 80
+                samples[20] = [80, 2]
+                repeat["turn_profile"] = {"Setup": dict(ns_per_tick=1, calls=2, samples=samples)}
+        bench.analyze(report)
+        self.assertEqual(bench.turn_samples(report, 20)[1, "Setup"], [0] * 5)
+        self.assertEqual(bench.turn_samples(report, 21)[2, "Setup"], [80] * 5)
+        with self.assertRaises(ValueError):
+            bench.turn_samples(report, 0)
+        samples[20] = [80, 1]
+        with self.assertRaises(ValueError):
+            bench.analyze(report)
+
     def test_body_measurements_require_dispatch_and_verify_is_untimed(self):
         report = series("mobs", [mobs(100), mobs(100)])
         report["workers"][1] = report["records"][1]["workers"] = 4

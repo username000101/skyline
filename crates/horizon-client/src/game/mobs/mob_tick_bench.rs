@@ -643,6 +643,10 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         let mut phase_ns: BTreeMap<&'static str, f64> = BTreeMap::new();
         let mut contacts = Contacts::default();
         let mut factory = factory::Factory::default();
+        #[cfg(feature = "mob-turn-profile")]
+        let mut cursor = horizon_client::mobs::turn_profile::TickProfile::default();
+        #[cfg(feature = "mob-turn-profile")]
+        let mut turns = Vec::with_capacity(config.ticks);
         let mut tick_samples = Vec::with_capacity(config.ticks);
         let started = Instant::now();
         for tick in 0..config.ticks {
@@ -675,6 +679,8 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
                 }
             }
             tick_samples.push(sample);
+            #[cfg(feature = "mob-turn-profile")]
+            turns.push(cursor.sample());
         }
         let total = started.elapsed().as_secs_f64() * 1e9 / config.ticks as f64;
         let (hash, entities) = state_digest(&game);
@@ -720,7 +726,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
                 "chunk_crossings": movement.chunk_crossings,
             });
             for (phase, ns, calls) in timings {
+                let samples: Vec<_> = turns.iter().map(|tick| tick[phase as usize]).collect();
                 row["turn_profile"][format!("{phase:?}")] = json!({
+                    "samples": samples,
                     "ns_per_tick": ns as f64 / config.ticks as f64,
                     "calls": calls,
                 });

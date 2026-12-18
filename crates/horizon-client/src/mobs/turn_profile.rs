@@ -3,6 +3,12 @@ use std::{cell::RefCell, marker::PhantomData, rc::Rc, time::Instant};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Phase {
+    PathSearch,
+    Spatial,
+    GridQuery,
+    Sight,
+    VillagerBrain,
+    Sensors,
     Setup,
     Body,
     Base,
@@ -24,7 +30,13 @@ pub enum Phase {
 }
 
 use Phase::*;
-const PHASES: [Phase; 18] = [
+const PHASES: [Phase; 24] = [
+    PathSearch,
+    Spatial,
+    GridQuery,
+    Sight,
+    VillagerBrain,
+    Sensors,
     Setup,
     Body,
     Base,
@@ -160,6 +172,24 @@ pub fn enter(phase: Phase) -> Scope {
     })
 }
 
+/// Differences of consecutive cursor totals without resetting movement counters.
+#[derive(Default)]
+pub struct TickProfile {
+    totals: [[u64; 2]; PHASES.len()],
+}
+
+impl TickProfile {
+    pub fn sample(&mut self) -> [[u64; 2]; PHASES.len()] {
+        PROFILE.with_borrow(|p| {
+            assert!(p.active.is_none());
+            std::array::from_fn(|i| {
+                let [ns, calls] = std::mem::replace(&mut self.totals[i], [p.ns[i], p.calls[i]]);
+                [p.ns[i] - ns, p.calls[i] - calls]
+            })
+        })
+    }
+}
+
 /// Drain on the server thread between benchmark repeats.
 pub fn take() -> (impl Iterator<Item = (Phase, u64, u64)>, Movement) {
     let profile = PROFILE.take();
@@ -175,6 +205,22 @@ pub fn take() -> (impl Iterator<Item = (Phase, u64, u64)>, Movement) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn samples_split_nested_queries_and_preserve_repeat_totals() {
+        let mut ticks = TickProfile::default();
+        {
+            let _parent = enter(Selectors);
+            let _child = enter(PathSearch);
+        }
+        let first = ticks.sample();
+        assert_eq!(first[PathSearch as usize][1], 1);
+        assert_eq!(first[Selectors as usize][1], 1);
+        assert_eq!(ticks.sample(), [[0; 2]; PHASES.len()]);
+        drop(enter(PathSearch));
+        assert_eq!(ticks.sample()[PathSearch as usize][1], 1);
+        assert_eq!(take().0.map(|(_, _, n)| n).sum::<u64>(), 3);
+    }
 
     #[test]
     fn adjacent_move_stages_restore_parent_and_drain_between_repeats() {

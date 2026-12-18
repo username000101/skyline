@@ -593,6 +593,8 @@ fn sync(m: &mut Mob, now: i64) {
 // ---- Sensors ------------------------------------------------------------
 
 fn tick_sensors(m: &mut Mob, w: &MobWorld, lr: &mut LevelRandom, events: &mut Vec<MobEvent>) {
+    #[cfg(feature = "mob-turn-profile")]
+    let _profile = super::turn_profile::enter(super::turn_profile::Phase::Sensors);
     for i in 0..9 {
         let fire = {
             let b = brain_mut(m);

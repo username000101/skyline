@@ -1781,6 +1781,8 @@ impl<'a, 'w> Finder<'a, 'w> {
         reach_range: i32,
         max_visited: i32,
     ) -> Option<Path> {
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::PathSearch);
         let from = self.start()?;
         let mut targets: SmallVec<[Target; 4]> = positions
             .iter()

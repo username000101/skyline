@@ -3501,6 +3501,8 @@ pub(super) fn server_ai_step(
     }
     if m.species() == Species::Villager {
         // Villager.customServerAiStep: the brain, then the raid sound roll.
+        #[cfg(feature = "mob-turn-profile")]
+        let _profile = super::turn_profile::enter(super::turn_profile::Phase::VillagerBrain);
         super::villager::lobotomy::brain_tick(m, w, level, events);
         if let Some(player) = super::villager::ext_mut(m).last_traded_player.take() {
             events.push(MobEvent::VillagerTrade { mob: m.id, player });
