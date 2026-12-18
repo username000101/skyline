@@ -920,12 +920,10 @@ impl<'a, 'w> Finder<'a, 'w> {
     /// The world doesn't change during a query, so each position's type is
     /// worked out once.
     fn path_type(&self, x: i32, y: i32, z: i32) -> PathType {
-        if let Some(t) = self.statics.borrow().get(&(x, y, z)) {
-            return *t;
-        }
-        let t = self.compute_path_type(x, y, z);
-        self.statics.borrow_mut().insert((x, y, z), t);
-        t
+        // Classification reads block states directly, never another cached
+        // cell. Keep a single hash probe even on the first visit.
+        *self.statics.borrow_mut().entry((x, y, z))
+            .or_insert_with(|| self.compute_path_type(x, y, z))
     }
     fn compute_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
         if self.beyond_home(x, y, z) {
@@ -1183,13 +1181,11 @@ impl<'a, 'w> Finder<'a, 'w> {
     }
     // --- node arena -------------------------------------------------------
     fn node(&mut self, x: i32, y: i32, z: i32) -> u32 {
-        if let Some(i) = self.index.get(&(x, y, z)) {
-            return *i;
-        }
-        let i = self.nodes.len() as u32;
-        self.nodes.push(Node::new(x, y, z));
-        self.index.insert((x, y, z), i);
-        i
+        *self.index.entry((x, y, z)).or_insert_with(|| {
+            let i = self.nodes.len() as u32;
+            self.nodes.push(Node::new(x, y, z));
+            i
+        })
     }
     fn start_node(&mut self, x: i32, y: i32, z: i32) -> u32 {
         let n = self.node(x, y, z);
