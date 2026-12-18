@@ -2409,19 +2409,12 @@ fn base_tick(
     m.was_in_powder_snow = m.in_powder_snow;
     m.in_powder_snow = false;
     m.was_eye_in_water = m.fluids.eye_in_water;
-    #[cfg(any(test, feature = "mob-sweeps"))]
     let probe = w.others_grid.and_then(|grid| grid.bodies.lookup(m, w));
-    #[cfg(any(test, feature = "mob-sweeps"))]
     m.apply_fluid_measure(w, events, probe.map(|p| p.fluids(w)));
-    #[cfg(not(any(test, feature = "mob-sweeps")))]
-    m.update_fluids(w, events);
     if m.species() == Species::Drowned {
         super::undead::drowned_update_swimming(m, w);
     }
-    #[cfg(any(test, feature = "mob-sweeps"))]
     let fire = probe.and_then(|p| p.fire(m, w));
-    #[cfg(not(any(test, feature = "mob-sweeps")))]
-    let fire: Option<f32> = None;
     let fire = fire.unwrap_or_else(|| crate::motion::environment::fire_contact(w.world, w.registry, m.bounds()));
     let lava = m.fluids.in_lava;
     let contact_at = m.position;
@@ -2453,10 +2446,7 @@ fn base_tick(
     if m.alive() {
         // LivingEntity.baseTick: a suffocating shape intersects the eye. Entity.isInWall
         // is false under noPhysics, which Vex.tick holds while it ticks.
-        #[cfg(any(test, feature = "mob-sweeps"))]
         let clear = probe.is_some_and(|p| p.clear_eye(m, w));
-        #[cfg(not(any(test, feature = "mob-sweeps")))]
-        let clear = false;
         if !clear && m.species() != Species::Vex && mob_in_wall(m, w) {
             m.damage(level, 1.0, Damage::of(DamageKind::InWall));
         }

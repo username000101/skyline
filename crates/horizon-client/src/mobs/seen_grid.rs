@@ -4,9 +4,7 @@
 use crate::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Axis};
 use horizon_core::jmath::Floor;
-#[cfg(any(test, feature = "mob-sweeps"))]
 mod bodies;
-#[cfg(any(test, feature = "mob-sweeps"))]
 pub use bodies::BodyMode;
 
 #[cfg(any(test, feature = "mob-sweeps"))]
@@ -33,9 +31,7 @@ const DENSE_CELLS_PER_ENTRY: usize = 4;
 /// Snapshot indices by the column holding each box's minimum corner.
 #[derive(Default)]
 pub struct SeenGrid {
-    #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) routes: super::nav::Routes,
-    #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) bodies: bodies::Bodies,
     #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) sweeps: sweeps::Sweeps,
@@ -82,16 +78,31 @@ impl SeenGrid {
         grid.rebuild(boxes);
         grid
     }
+    /// Build the spatial and identity indexes independently from the same
+    /// immutable rows. Keep the first slot just like the ordered pass.
+    pub fn rebuild_indexed(&mut self, rows: &[super::Seen], index: &mut FxHashMap<u32, u32>) {
+        rayon::join(
+            || self.rebuild(rows.iter().map(|s| s.bounds)),
+            || {
+                index.clear();
+                index.reserve(rows.len());
+                for (i, row) in rows.iter().enumerate() {
+                    index.entry(row.id).or_insert(i as u32);
+                }
+            },
+        );
+    }
+
     /// Rebuild the grid for a new tick's boxes, reusing the cell buffers and per-cell
     /// `Vec<u32>` pool so steady-state ticks make zero heap allocations.
     pub fn rebuild(&mut self, boxes: impl Iterator<Item = Aabb>) {
         #[cfg(any(test, feature = "mob-sweeps"))]
         {
             self.sweeps.clear();
-            self.bodies.clear();
-            self.routes.clear();
             self.terrain.active = false;
         }
+        self.bodies.clear();
+        self.routes.clear();
         self.clear_lookup();
         for list in &mut self.lists[..self.active_lists] {
             list.clear();

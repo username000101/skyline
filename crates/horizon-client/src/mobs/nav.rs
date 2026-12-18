@@ -7,11 +7,8 @@ use super::{
 };
 use horizon_core::geometry::Vec3;
 
-#[cfg(any(test, feature = "mob-sweeps"))]
 mod routes;
-#[cfg(any(test, feature = "mob-sweeps"))]
 pub(crate) use routes::Routes;
-#[cfg(any(test, feature = "mob-sweeps"))]
 pub use routes::{PathInputs, PathMode};
 
 enum FoundPath {
@@ -372,7 +369,6 @@ impl Mob {
         let max_visited =
             (self.ai.nav.max_visited_nodes as f32 * self.ai.nav.max_visited_multiplier) as i32;
         let evaluator = self.ai.nav.evaluator();
-        #[cfg(any(test, feature = "mob-sweeps"))]
         let planned = w.others_grid.and_then(|grid| {
             if evaluator != Evaluator::Walk || reach != 0 {
                 return None;
@@ -380,8 +376,6 @@ impl Mob {
             grid.routes
                 .lookup(self, w, &pm, targets, max_len, max_visited)
         });
-        #[cfg(not(any(test, feature = "mob-sweeps")))]
-        let planned: Option<(Option<Path>, bool)> = None;
         let mut live = || {
             Finder::new(w, &pm, evaluator)
                 .horizontal_step_cost(self.ai.nav.horizontal_step_cost)

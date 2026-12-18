@@ -48,14 +48,12 @@ pub struct Cx<'a, 'w, 'l> {
 }
 pub trait Goal: std::fmt::Debug + Send + Sync {
     /// Scheduling hint only. Never invoke can_use or consume RNG on a worker.
-    #[cfg(any(test, feature = "mob-sweeps"))]
     fn pursuit_due(&self, _now: i64) -> bool {
         false
     }
 
-    #[cfg(any(test, feature = "mob-sweeps"))]
-    fn pursuit_recalc_due(&self) -> bool {
-        false
+    fn pursuit_origin_due(&self) -> Option<[f64; 3]> {
+        None
     }
 
     fn flags(&self) -> u8;
@@ -127,18 +125,17 @@ pub struct GoalSelector {
     pub disabled: u8,
 }
 impl GoalSelector {
-    #[cfg(any(test, feature = "mob-sweeps"))]
     pub(super) fn may_start_pursuit(&self, now: i64) -> bool {
         self.goals
             .iter()
             .any(|g| !g.running && g.goal.pursuit_due(now))
     }
 
-    #[cfg(any(test, feature = "mob-sweeps"))]
-    pub(super) fn may_resume_pursuit(&self) -> bool {
+    pub(super) fn pursuit_origin_due(&self) -> Option<[f64; 3]> {
         self.goals
             .iter()
-            .any(|g| g.running && g.goal.pursuit_recalc_due())
+            .filter(|g| g.running)
+            .find_map(|g| g.goal.pursuit_origin_due())
     }
 
     pub fn add(&mut self, priority: i32, goal: impl Goal + 'static) {
@@ -1510,6 +1507,14 @@ pub struct MeleeAttack {
     pub bite: Option<&'static str>,
 }
 impl MeleeAttack {
+    pub(super) fn needs_new_target(origin: [f64; 3], current: Vec3) -> bool {
+        origin == [0.0; 3]
+            || (current.x - origin[0]).powi(2)
+                + (current.y - origin[1]).powi(2)
+                + (current.z - origin[2]).powi(2)
+                >= 1.0
+    }
+
     const CHECK_INTERVAL: i64 = 20;
 
     pub fn new(speed: f64, follow_unseen: bool) -> Self {
@@ -1553,16 +1558,14 @@ impl MeleeAttack {
     }
 }
 impl Goal for MeleeAttack {
-    #[cfg(any(test, feature = "mob-sweeps"))]
     fn pursuit_due(&self, now: i64) -> bool {
         now.saturating_sub(self.last_check) >= Self::CHECK_INTERVAL
     }
 
-    #[cfg(any(test, feature = "mob-sweeps"))]
-    fn pursuit_recalc_due(&self) -> bool {
+    fn pursuit_origin_due(&self) -> Option<[f64; 3]> {
         // tick decrements first, even on a reduced selector turn. Visibility,
         // target movement and the random retry remain live decisions.
-        self.recalc <= 1
+        (self.recalc <= 1).then_some(self.path_target)
     }
 
     goal_clone!();
@@ -1644,13 +1647,9 @@ impl Goal for MeleeAttack {
         };
         m.look_at_speed([t.position.x, t.eye_y, t.position.z], 30.0, 30.0);
         self.recalc = (self.recalc - 1).max(0);
-        let moved = (t.position.x - self.path_target[0]).powi(2)
-            + (t.position.y - self.path_target[1]).powi(2)
-            + (t.position.z - self.path_target[2]).powi(2)
-            >= 1.0;
         if (self.follow_unseen || m.sees(cx.w, who))
             && self.recalc <= 0
-            && (self.path_target == [0.0; 3] || moved || m.random.next_float() < 0.05)
+            && (Self::needs_new_target(self.path_target, t.position) || m.random.next_float() < 0.05)
         {
             self.path_target = [t.position.x, t.position.y, t.position.z];
             self.recalc = 4 + m.random.next_int_bound(7).unwrap_or(0);
@@ -4602,6 +4601,8 @@ mod melee_continue_tests {
                     m.ai.target = Some(Who::Player);
                     let mut attack = MeleeAttack::new(1.0, true);
                     attack.recalc = 1;
+                    // Half moved exactly one block, the others just under.
+                    attack.path_target = [if id <= 64 { 1.5 } else { 1.51 }, 66.0, 1.5];
                     m.ai.goals = GoalSelector::default();
                     m.ai.goals.add(1, attack);
                     m.ai.goals.goals[0].running = true;
@@ -4615,7 +4616,13 @@ mod melee_continue_tests {
                 player: Some(test_player(Vec3::new(2.5, 66.0, 1.5))),
                 ..w.clone()
             };
-            grid.prepare_paths(&mobs, &[], view.path_inputs().unwrap(), PathMode::MeleeVerify);
+            let inputs = view.path_inputs().unwrap();
+            grid.prepare_paths(&mobs, &[], inputs, PathMode::Starts);
+            assert_eq!(grid.path_stats(), (0, 0));
+            grid.prepare_paths(&mobs, &[], inputs, PathMode::MeleeVerify);
+            assert_eq!(grid.path_stats(), (128, 0));
+            grid.prepare_paths(&mobs, &[], inputs, PathMode::FilteredVerify);
+            assert_eq!(grid.path_stats(), (64, 0));
             let mut live = MobWorld {
                 others_grid: Some(&grid),
                 ..view

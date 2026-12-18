@@ -17,6 +17,29 @@ pub enum PathMode {
     Melee,
     MeleeSerial,
     MeleeVerify,
+    Starts,
+    Filtered,
+    FilteredVerify,
+}
+
+impl PathMode {
+    fn scope(self) -> (bool, bool) {
+        let melee = matches!(
+            self,
+            PathMode::Melee
+                | PathMode::MeleeSerial
+                | PathMode::MeleeVerify
+                | PathMode::Filtered
+                | PathMode::FilteredVerify
+                | PathMode::Starts
+        );
+        let refresh = melee
+            || matches!(
+                self,
+                PathMode::Refresh | PathMode::RefreshSerial | PathMode::RefreshVerify
+            );
+        (melee, refresh)
+    }
 }
 
 type BlockWrite = ((i32, i32, i32), u32, u32);
@@ -56,7 +79,13 @@ enum Destination {
 }
 
 impl PathInputs<'_> {
-    fn predict(&self, m: &Mob, refresh: bool, melee: bool) -> Option<Destination> {
+    fn predict(
+        &self,
+        m: &Mob,
+        mode: PathMode,
+        position: &impl Fn(Who) -> Option<Vec3>,
+    ) -> Option<Destination> {
+        let (melee, refresh) = mode.scope();
         let nav = &m.ai.nav;
         if m.extra.mount.is_some()
             || m.ai.navigation_redirect.is_some()
@@ -72,8 +101,20 @@ impl PathInputs<'_> {
         {
             let start = (super::super::dab::selector_tick(m) + 1 + i64::from(m.id)) % 2 == 0
                 && m.ai.goals.may_start_pursuit(self.now);
-            if start || (melee && m.ai.goals.may_resume_pursuit()) {
-                return Some(Destination::Pursue(who, !start));
+            if start {
+                return Some(Destination::Pursue(who, false));
+            }
+            // The occasional random retry stays on the server. If this
+            // prediction is skipped, a pending nav refresh can still qualify.
+            if melee
+                && mode != PathMode::Starts
+                && let Some(origin) = m.ai.goals.pursuit_origin_due()
+                && (!matches!(mode, PathMode::Filtered | PathMode::FilteredVerify)
+                    || position(who).is_some_and(|p| {
+                        crate::mobs::goals::MeleeAttack::needs_new_target(origin, p)
+                    }))
+            {
+                return Some(Destination::Pursue(who, true));
             }
         }
         if !refresh
@@ -159,34 +200,52 @@ impl SeenGrid {
         )
     }
 
-    pub fn prepare_paths(
+    #[cfg(test)]
+    pub(crate) fn prepare_paths(
         &mut self,
         mobs: &[Mob],
         rows: &[Seen],
         input: PathInputs<'_>,
         mode: PathMode,
     ) {
+        let mut index = FxHashMap::default();
+        for (i, row) in rows.iter().enumerate() {
+            index.entry(row.id).or_insert(i as u32);
+        }
+        self.prepare_indexed_paths(mobs, rows, &index, input, mode);
+    }
+
+    pub fn prepare_indexed_paths(
+        &mut self,
+        mobs: &[Mob],
+        rows: &[Seen],
+        index: &FxHashMap<u32, u32>,
+        input: PathInputs<'_>,
+        mode: PathMode,
+    ) {
+        let position = |who| match who {
+            Who::Player => input.player,
+            Who::Mob(id) => {
+                let row = rows.get(*index.get(&id)? as usize)?;
+                (row.alive && row.id == id).then_some(row.position)
+            }
+        };
         let routes = &mut self.routes;
         routes.clear();
         routes.cursor = input.cursor;
         routes.verify = matches!(
             mode,
-            PathMode::Verify | PathMode::RefreshVerify | PathMode::MeleeVerify
+            PathMode::Verify
+                | PathMode::RefreshVerify
+                | PathMode::MeleeVerify
+                | PathMode::FilteredVerify
         );
         let serial = matches!(
             mode,
             PathMode::Serial | PathMode::RefreshSerial | PathMode::MeleeSerial
         );
-        let melee = matches!(
-            mode,
-            PathMode::Melee | PathMode::MeleeSerial | PathMode::MeleeVerify
-        );
-        let refresh = melee
-            || matches!(
-                mode,
-                PathMode::Refresh | PathMode::RefreshSerial | PathMode::RefreshVerify
-            );
-        let predict = |m: &Mob| input.predict(m, refresh, melee);
+        let (melee, refresh) = mode.scope();
+        let predict = |m: &Mob| input.predict(m, mode, &position);
         let candidates: Vec<_> = if refresh && !serial {
             mobs.par_iter()
                 .with_min_len(256)
@@ -203,23 +262,12 @@ impl SeenGrid {
         if candidates.len() < 32 {
             return;
         }
-        let mut positions = FxHashMap::default();
-        if candidates
-            .iter()
-            .any(|(_, d)| matches!(d, Destination::Pursue(Who::Mob(_), _)))
-        {
-            positions.extend(rows.iter().filter(|s| s.alive).map(|s| (s.id, s.position)));
-        }
         for (i, destination) in candidates.into_iter().take(1024) {
             let m = &mobs[i];
             let nav = &m.ai.nav;
             let goal = match destination {
                 Destination::Pursue(who, running) => {
-                    let position = match who {
-                        Who::Player => input.player,
-                        Who::Mob(id) => positions.get(&id).copied(),
-                    };
-                    let Some(p) = position else { continue };
+                    let Some(p) = position(who) else { continue };
                     let mut goal = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
                     if melee && !nav.below_surface {
                         if !input.terrain.world.loaded(goal[0], goal[2])
@@ -255,6 +303,14 @@ impl SeenGrid {
                 horizontal: nav.horizontal_step_cost,
                 path: None,
             });
+        }
+        if matches!(
+            mode,
+            PathMode::Filtered | PathMode::FilteredVerify | PathMode::Starts
+        ) && routes.requests.len() < 32
+        {
+            routes.clear();
+            return;
         }
         let solve = |r: &mut Request| {
             r.path = Finder::walking(input.terrain, &r.body)

@@ -751,7 +751,6 @@ impl<'a, 'w> Finder<'a, 'w> {
         Self::from_view(w.path_view(), mob, eval)
     }
 
-    #[cfg(any(test, feature = "mob-sweeps"))]
     pub(super) fn walking(terrain: Terrain<'w>, mob: &'a PathMob) -> Self {
         Self::from_view(
             PathView {
@@ -922,7 +921,10 @@ impl<'a, 'w> Finder<'a, 'w> {
     fn path_type(&self, x: i32, y: i32, z: i32) -> PathType {
         // Classification reads block states directly, never another cached
         // cell. Keep a single hash probe even on the first visit.
-        *self.statics.borrow_mut().entry((x, y, z))
+        *self
+            .statics
+            .borrow_mut()
+            .entry((x, y, z))
             .or_insert_with(|| self.compute_path_type(x, y, z))
     }
     fn compute_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
