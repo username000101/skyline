@@ -80,7 +80,7 @@ class SkylineBenchTests(unittest.TestCase):
         bench.analyze(report)
         with self.assertRaisesRegex(ValueError, "Verification timings"):
             bench.compare(report, report)
-        for mode in ("refresh-verify", "melee-verify"):
+        for mode in ("refresh-verify", "melee-verify", "filtered-verify"):
             for record in report["records"]:
                 record["raw"]["path_mode"] = mode
             with self.assertRaisesRegex(ValueError, "Verification timings"):
