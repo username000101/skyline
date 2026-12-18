@@ -1067,9 +1067,8 @@ impl Game<'_> {
         let attacker_kind = match attacker {
             Some(Who::Player) => self.player.as_ref().map(|_| "minecraft:player".to_owned()),
             Some(Who::Mob(id)) => self
-                .mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)
+                .combat_mob(id)
+                .filter(|m| !m.removed)
                 .map(|m| m.kind.id.clone())
                 .or_else(|| {
                     self.dragon
@@ -1082,7 +1081,7 @@ impl Game<'_> {
         let attacker = attacker.filter(|_| attacker_kind.is_some());
         let direct = direct.or(attacker_kind.as_deref());
         use horizon_client::mobs::finalize as f;
-        let Some(m) = self.mobs.iter().find(|m| m.id == target) else {
+        let Some(m) = self.combat_mob(target) else {
             return;
         };
         let (id, kind) = (m.id, m.kind.id.clone());
@@ -1092,9 +1091,7 @@ impl Game<'_> {
         // body and the saddle keep no enchantments here).
         for slot in [f::MAINHAND, f::OFFHAND, f::FEET, f::LEGS, f::CHEST, f::HEAD] {
             let Some(stack) = self
-                .mobs
-                .iter()
-                .find(|m| m.id == id)
+                .combat_mob(id)
                 .and_then(|m| f::item_stack(m, slot))
             else {
                 continue;

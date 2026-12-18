@@ -266,7 +266,7 @@ impl Game<'_> {
                 })
             }
             horizon_client::mobs::Who::Mob(id) => {
-                let m = self.mobs.iter().find(|m| m.id == id)?;
+                let m = self.combat_mob(id)?;
                 Some(horizon_client::mobs::Aim {
                     eye: [m.position.x, m.eye_y(), m.position.z],
                     look: m.look_angle(),

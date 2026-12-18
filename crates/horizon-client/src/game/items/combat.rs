@@ -1569,7 +1569,7 @@ impl Game<'_> {
         }
         // The mobs added during the tick come first in `self.mobs`; the
         // ticked ones keep their tick order after them.
-        let at = |id: u32| self.mobs.iter().position(|m| m.id == id);
+        let at = |id: u32| self.combat_slot(id);
         matches!((at(attacker), at(target)), (Some(a), Some(t)) if a < t)
     }
 }

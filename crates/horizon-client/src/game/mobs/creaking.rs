@@ -246,7 +246,7 @@ impl Game<'_> {
     /// `ENTITY_ACTION`, runs `creaking_hurt` when a player is to blame, and plays
     /// `sway`, clearing the pending flags so `creaking::update` never repeats it.
     pub(in crate::game) fn settle_creaking_hurt(&mut self, id: u32) {
-        let Some(index) = self.mobs.iter().position(|m| m.id == id) else {
+        let Some(index) = self.combat_slot(id) else {
             return;
         };
         if !horizon_client::mobs::creaking::hurt_pending(&self.mobs[index]) {

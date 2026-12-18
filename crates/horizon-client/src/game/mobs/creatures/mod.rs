@@ -9,6 +9,8 @@ mod borrowed_panic_tests;
 mod borrowed_tick;
 mod breeding;
 mod combat_adaptations;
+#[cfg(test)]
+mod combat_index_tests;
 mod conversion_identity;
 mod death_tail;
 mod hoglin_target;
@@ -296,6 +298,10 @@ pub(super) struct Creatures {
     pub(super) tick_solid_slots: Vec<u32>,
     #[cfg(feature = "mob-tick-bench")]
     pub(super) serial_collision_grid: bool,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) indexed_hits: bool,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) combat_lookups: std::sync::atomic::AtomicUsize,
     #[cfg(feature = "mob-tick-bench")]
     pub(super) parallel_sweeps: bool,
     #[cfg(feature = "mob-tick-bench")]
@@ -2398,6 +2404,34 @@ impl Game<'_> {
             }
         }
     }
+    /// Recheck the live slot on every use. Earlier events may remove, spawn
+    /// or reorder mobs. Never cache an equipment stack across callbacks.
+    pub(in crate::game) fn combat_slot(&self, id: u32) -> Option<usize> {
+        let scan = || self.mobs.iter().position(|m| m.id == id);
+        #[cfg(feature = "mob-tick-bench")]
+        if self.creatures.indexed_hits
+            && self.creatures.deferred_hits
+            && let Some(&slot) = self.creatures.tick_index.get(&id)
+            && self.mobs.get(slot as usize).is_some_and(|m| m.id == id)
+        {
+            self.creatures
+                .combat_lookups
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if matches!(
+                self.creatures.path_mode,
+                Some(horizon_client::mobs::nav::PathMode::RefreshVerify)
+            ) {
+                assert_eq!(scan(), Some(slot as usize));
+            }
+            return Some(slot as usize);
+        }
+        scan()
+    }
+
+    pub(in crate::game) fn combat_mob(&self, id: u32) -> Option<&Mob> {
+        self.combat_slot(id).map(|i| &self.mobs[i])
+    }
+
     /// Melee or ranged damage to another mob; whether the hit landed.
     pub(in crate::game) fn mob_hits_mob(
         &mut self,
@@ -2426,7 +2460,7 @@ impl Game<'_> {
         if source.attacker_species.is_none()
             && let Some(Who::Mob(id)) = source.attacker
         {
-            source.attacker_species = self.mobs.iter().find(|m| m.id == id).map(|m| m.species());
+            source.attacker_species = self.combat_mob(id).map(|m| m.species());
         }
         let mut killed = false;
         let mut hurt = false;
@@ -2435,10 +2469,10 @@ impl Game<'_> {
         let aim = self.attacker_aim(source.attacker);
         // So `living_knockback` sees who hit and what they hold.
         let attack = self.attack_of_who(source.attacker);
-        if let Some(target_idx) = self.mobs.iter().position(|m| m.id == target) {
+        if let Some(target_idx) = self.combat_slot(target) {
             let causing_mob_idx = match source.attacker {
                 Some(Who::Mob(id)) if id != target => {
-                    self.mobs.iter().position(|m| m.id == id && !m.removed)
+                    self.combat_slot(id).filter(|&i| !self.mobs[i].removed)
                 }
                 _ => None,
             };
@@ -2520,9 +2554,8 @@ impl Game<'_> {
         if hurt
             && let Some(Who::Mob(attacker)) = source.attacker
             && let Some(m) = self
-                .mobs
-                .iter()
-                .find(|m| m.id == attacker && m.species() == Species::Axolotl)
+                .combat_mob(attacker)
+                .filter(|m| m.species() == Species::Axolotl)
         {
             self.audio.play(
                 "minecraft:entity.axolotl.attack",
@@ -2546,9 +2579,8 @@ impl Game<'_> {
             return;
         };
         let Some(owner) = self
-            .mobs
-            .iter()
-            .find(|m| m.id == attacker && m.species() == Species::Wolf && m.extra.tame)
+            .combat_mob(attacker)
+            .filter(|m| m.species() == Species::Wolf && m.extra.tame)
             .map(|m| m.extra.owner)
         else {
             return;
