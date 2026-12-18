@@ -33,6 +33,22 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_work_profile_checks_node_totals_and_includes_absent_callers(self):
+        row = dict(searches={"Melee.tick": [2, 9, 6, 42]}, events={"hit": [1, 30]},
+                   post_ns={"dispatch": 40})
+        repeat = dict(work=[row], turn_profile={"PathSearch": {"samples": [[42, 2]]}})
+        bench.check_work(repeat, 1)
+        empty = dict(work=[dict(searches={}, events={}, post_ns={})])
+        medians = list(bench.work_medians([repeat, empty], 1))
+        self.assertIn(("searches", "Melee.tick", [1, 4.5, 3, 21]), medians)
+        row["searches"]["Melee.tick"][1] = 13
+        with self.assertRaisesRegex(ValueError, "search profile"):
+            bench.check_work(repeat, 1)
+        row["searches"]["Melee.tick"][1] = 9
+        row["events"]["hit"][1] = 50
+        with self.assertRaisesRegex(ValueError, "post-loop"):
+            bench.check_work(repeat, 1)
+
     def test_path_ticks_require_a_batch_and_verification_is_untimed(self):
         report = series("mobs", [mobs(100), mobs(100)])
         report["workers"][1] = report["records"][1]["workers"] = 4

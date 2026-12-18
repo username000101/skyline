@@ -1,4 +1,5 @@
 //! Exclusive wall time for the benchmark's ordered cursor. No per-mob allocation.
+pub mod detail;
 use std::{cell::RefCell, marker::PhantomData, rc::Rc, time::Instant};
 
 #[derive(Clone, Copy, Debug)]

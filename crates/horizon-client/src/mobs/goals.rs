@@ -171,6 +171,8 @@ impl GoalSelector {
     fn stop(&mut self, i: usize, m: &mut Mob, cx: &mut Cx) {
         if self.goals[i].running {
             self.goals[i].running = false;
+            #[cfg(feature = "mob-turn-profile")]
+            let _caller = super::turn_profile::detail::goal(self.goals[i].goal.name(), "stop");
             self.goals[i].goal.stop(m, cx);
             if self.goals[i].goal.strolls_on_stop() {
                 self.trigger_stroll();
@@ -187,6 +189,8 @@ impl GoalSelector {
     /// GoalSelector.tick
     pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         for i in 0..self.goals.len() {
+            #[cfg(feature = "mob-turn-profile")]
+            let _caller = super::turn_profile::detail::goal(self.goals[i].goal.name(), "continue");
             if self.goals[i].running
                 && (self.goals[i].goal.flags() & self.disabled != 0
                     || !self.goals[i].goal.can_continue(m, cx))
@@ -214,6 +218,8 @@ impl GoalSelector {
                                 && self.goals[i].priority < self.goals[j].priority
                         }
                     });
+            #[cfg(feature = "mob-turn-profile")]
+            let _caller = super::turn_profile::detail::goal(self.goals[i].goal.name(), "can_use");
             if !replaceable || !self.goals[i].goal.can_use(m, cx) {
                 continue;
             }
@@ -227,6 +233,8 @@ impl GoalSelector {
             }
             if !self.goals[i].running {
                 self.goals[i].running = true;
+                #[cfg(feature = "mob-turn-profile")]
+                let _caller = super::turn_profile::detail::goal(self.goals[i].goal.name(), "start");
                 self.goals[i].goal.start(m, cx);
             }
         }
@@ -235,6 +243,8 @@ impl GoalSelector {
     pub fn tick_running(&mut self, m: &mut Mob, cx: &mut Cx, force: bool) {
         for g in &mut self.goals {
             if g.running && (force || g.goal.every_tick()) {
+                #[cfg(feature = "mob-turn-profile")]
+                let _caller = super::turn_profile::detail::goal(g.goal.name(), "tick");
                 g.goal.tick(m, cx);
             }
         }

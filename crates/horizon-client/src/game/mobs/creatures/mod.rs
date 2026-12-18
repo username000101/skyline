@@ -1823,13 +1823,21 @@ impl Game<'_> {
                 self.split_dead_cube(m);
             }
         }
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("riders"));
         laps.lap("creature_retain");
         self.sync_riders();
         self.tick_skeleton_traps();
         self.guardian_bubbles();
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("villager_reputation"));
         self.villager_reputation_tick();
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("villager_items"));
         self.villager_item_sense();
         self.villager_pickups();
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("deaths"));
         laps.lap("creature_villagers");
         // A set, as for the bindings above: a scan of every mob for each dead
         // one is quadratic on mass death. `mob_died` can add or remove mobs,
@@ -1856,6 +1864,8 @@ impl Game<'_> {
             let bounds = m.bounds();
             self.effects_on_death(&names, bounds, m.silent, Some(m.id), Some(&mut m.random));
         }
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("dispatch"));
         self.deliver_pending_mob_actions(level_id)?;
         self.finish_creature_entities(&mut laps, &primable)
     }
@@ -1904,12 +1914,18 @@ impl Game<'_> {
         laps: &mut horizon_client::spans::Laps,
         primable: &[(u32, i32)],
     ) -> Result<()> {
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("inside"));
         self.drain_entity_inside();
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("projectiles"));
         laps.lap("creature_events");
         self.ordered_before(super::ordered_tick::Batch::Projectiles)?;
         self.tick_projectiles()?;
         self.drain_entity_inside();
         self.tick_fangs();
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("systems"));
         laps.lap("creature_projectiles");
         self.tick_allays();
         self.tick_pandas();
@@ -1921,6 +1937,8 @@ impl Game<'_> {
         self.piglin_pickups();
         self.sulfur_cube_pickups();
         self.sulfur_cube_power_priming(primable);
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("outbox"));
         laps.lap("creature_systems");
         // Hurt and death sounds of damage dealt outside the mob ticks.
         let mut queued = Vec::new();
@@ -1930,6 +1948,8 @@ impl Game<'_> {
         self.handle_mob_events(queued)?;
         // The enderman teleports those hurts asked for (`Enderman.hurtServer`).
         self.settle_hurt_teleports()?;
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("sync"));
         laps.lap("creature_outbox");
         // And for the sizes the ticks changed (a pose, a baby grown, a scale).
         self.native_mob_sizes();
@@ -1944,6 +1964,8 @@ impl Game<'_> {
             horizon_client::mobs::ai::update_data_before_sync(m);
             horizon_client::mobs::piglin::extract_admiration(m, items);
         }
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(None);
         Ok(())
     }
     /// `LivingEntity.makePoofParticles` (entity event 60) about a mob's box.
@@ -2803,6 +2825,32 @@ impl Game<'_> {
             } else {
                 None
             };
+            #[cfg(feature = "mob-turn-profile")]
+            let _event = horizon_client::mobs::turn_profile::detail::event(match &e {
+                MobEvent::GameEvent { .. } => "GameEvent",
+                MobEvent::LandingGameEvent { .. } => "LandingGameEvent",
+                MobEvent::AttackMob { .. } => "AttackMob",
+                MobEvent::AttackMobWithEffect { .. } => "AttackMobWithEffect",
+                MobEvent::DamageMob { .. } => "DamageMob",
+                MobEvent::Push { .. } => "Push",
+                MobEvent::SetTarget { .. } => "SetTarget",
+                MobEvent::Projectile { .. } => "Projectile",
+                MobEvent::EntityEvent { .. } => "EntityEvent",
+                MobEvent::BoundSound { .. } => "BoundSound",
+                MobEvent::Particles { .. } => "Particles",
+                MobEvent::SetVelocity { .. } => "SetVelocity",
+                MobEvent::Jump { .. } => "Jump",
+                MobEvent::Knockback { .. } => "Knockback",
+                MobEvent::KnockbackIfHit { .. } => "KnockbackIfHit",
+                MobEvent::HurtSelf { .. } => "HurtSelf",
+                MobEvent::Spawn { .. } => "Spawn",
+                MobEvent::DropItem { .. } => "DropItem",
+                MobEvent::Sound { .. } => "Sound",
+                MobEvent::SourcedSound { .. } => "SourcedSound",
+                MobEvent::SoundId { .. } => "SoundId",
+                MobEvent::SourcedSoundId { .. } => "SourcedSoundId",
+                _ => "Other",
+            });
             let actor = frame.actor;
             let broke = &mut frame.broke;
             match e {

@@ -1093,6 +1093,8 @@ impl Game<'_> {
             resuming = pause.is_some() && retry_rider.is_none() && !section_yield;
             retried_rider = retry_rider;
         }
+        #[cfg(feature = "mob-turn-profile")]
+        horizon_client::mobs::turn_profile::detail::stage(Some("retain"));
         laps.lap("creature_loop");
         if dispatch_panic.is_none() {
             if !self.persist.off_level.is_empty() {

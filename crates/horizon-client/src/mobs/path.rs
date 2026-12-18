@@ -1862,6 +1862,8 @@ impl<'a, 'w> Finder<'a, 'w> {
         max_visited: i32,
     ) -> Option<Path> {
         #[cfg(feature = "mob-turn-profile")]
+        let mut search = super::turn_profile::detail::search();
+        #[cfg(feature = "mob-turn-profile")]
         let _profile = super::turn_profile::enter(super::turn_profile::Phase::PathSearch);
         let from = self.start()?;
         let mut targets: SmallVec<[Target; 4]> = positions
@@ -1897,6 +1899,10 @@ impl<'a, 'w> Finder<'a, 'w> {
             count += 1;
             if count >= max_visited {
                 break;
+            }
+            #[cfg(feature = "mob-turn-profile")]
+            if let Some(s) = &mut search {
+                s.visited += 1;
             }
             let current = self.heap.pop(&mut self.nodes);
             self.nodes[current as usize].closed = true;

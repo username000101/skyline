@@ -3279,6 +3279,8 @@ pub(super) fn compute_path(
     let Some(target) = walk.target.block(w) else {
         return false;
     };
+    #[cfg(feature = "mob-turn-profile")]
+    let _caller = super::turn_profile::detail::goal("MoveToTargetSink", "compute");
     *path = m.create_path_to(w, target, 0);
     *speed = walk.speed;
     if reached(m, w, walk) {
@@ -3307,6 +3309,8 @@ pub(super) fn compute_path(
                 step[1].floor() as i32,
                 step[2].floor() as i32,
             ];
+            #[cfg(feature = "mob-turn-profile")]
+            let _caller = super::turn_profile::detail::goal("MoveToTargetSink", "retry");
             *path = m.create_path_to(w, p, 0);
             return path.is_some();
         }

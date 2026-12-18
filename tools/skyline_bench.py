@@ -422,11 +422,38 @@ def check_movement(repeat, descent=None, ticks=80):
                 and (descent != "reference" or fast == 0), "Invalid descent measurements")
 
 
+def check_work(repeat, ticks):
+    rows = repeat["work"]
+    require(len(rows) == ticks, "Incomplete per-tick work profile")
+    for row, (_, calls) in zip(rows, repeat["turn_profile"]["PathSearch"]["samples"]):
+        searches = row["searches"]
+        events = row["events"]
+        require(all(len(v) == 4 and all(type(x) is int and x >= 0 for x in v)
+                    and v[0] and v[2] <= v[1] <= v[0] * v[2] for v in searches.values())
+                and sum(v[0] for v in searches.values()) == calls, "Invalid search profile")
+        require(all(len(v) == 2 and all(type(x) is int and x >= 0 for x in v)
+                    and v[0] for v in events.values()), "Invalid event profile")
+        stages = row["post_ns"]
+        require(all(type(x) is int and x >= 0 for x in stages.values())
+                and sum(v[1] for v in events.values()) <= sum(stages.values()),
+                "Invalid post-loop times")
+
+
+def work_medians(repeats, tick):
+    """Include zeroes for groups absent from a repeat."""
+    rows = [r["work"][tick - 1] for r in repeats]
+    for group, size in (("searches", 4), ("events", 2), ("post_ns", 1)):
+        for key in sorted({k for row in rows for k in row[group]}):
+            values = [row[group].get(key, [0] * size if size > 1 else 0) for row in rows]
+            yield group, key, ([median(values)] if size == 1 else list(map(median, zip(*values))))
+
+
 def turn_samples(report, tick=None):
     """Pool per-repeat exclusive times separately from uninstrumented workloads."""
     pool = {}
     phases = None
     sampled = None
+    detailed = "work" in report["records"][0]["raw"]["repeats_detail"][0]
     for record in report["records"]:
         w = record["workers"]
         ticks = record["raw"]["ticks_per_repeat"]
@@ -456,6 +483,9 @@ def turn_samples(report, tick=None):
                 pool.setdefault((w, phase), []).append(value)
                 total += ns
             require(0 < total <= repeat["total_ns_per_tick"], "Invalid exclusive time sum")
+            require(("work" in repeat) == detailed, "Mixed work profiles")
+            if detailed:
+                check_work(repeat, ticks)
             check_movement(repeat, report.get("descent"), record["raw"]["ticks_per_repeat"])
     return pool
 
@@ -566,6 +596,9 @@ def compare(base, candidate):
                     for r in (base, candidate)),
                 "Verification timings are not performance samples")
     if base.get("turn_profile"):
+        require(("work" in base["records"][0]["raw"]["repeats_detail"][0])
+                == ("work" in candidate["records"][0]["raw"]["repeats_detail"][0]),
+                "Different work instrumentation")
         require(turn_samples(base).keys() == turn_samples(candidate).keys(),
                 "Incompatible turn phases")
     require(state == current and before.keys() == after.keys(), "Workload or result changed")
@@ -671,6 +704,14 @@ def main(argv=None):
                              for item in report["records"] if item["workers"] == width
                              for r in item["raw"]["repeats_detail"]]
                     print(f"{width:2} {phase:18} {median(samples)/1e6:9.4f} {median(calls):8g}")
+                if "work" in report["records"][0]["raw"]["repeats_detail"][0]:
+                    print("Median ms, calls, nodes popped, largest search (nodes)")
+                    for width in report["workers"]:
+                        repeats = [r for item in report["records"] if item["workers"] == width
+                                   for r in item["raw"]["repeats_detail"]]
+                        for group, key, values in work_medians(repeats, tick):
+                            *counts, ns = values
+                            print(f"{width:2} {group:8} {key:31} {ns/1e6:9.4f}", *counts)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, OverflowError,
             subprocess.SubprocessError) as error:
         print(f"skyline_bench: {error}", file=sys.stderr)

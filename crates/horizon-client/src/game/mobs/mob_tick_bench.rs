@@ -659,9 +659,13 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         #[cfg(feature = "mob-turn-profile")]
         let mut turns = Vec::with_capacity(config.ticks);
         let mut path_counts = Vec::with_capacity(config.ticks);
+        #[cfg(feature = "mob-turn-profile")]
+        let mut details = Vec::with_capacity(config.ticks);
         let mut tick_samples = Vec::with_capacity(config.ticks);
         let started = Instant::now();
         for tick in 0..config.ticks {
+            #[cfg(feature = "mob-turn-profile")]
+            horizon_client::mobs::turn_profile::detail::begin();
             let tick_start = Instant::now();
             if config.factory {
                 horizon_client::spans::time("factory_motion", || factory.drive(&mut game, tick))?;
@@ -679,6 +683,8 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             // Exclude trace hashing, span draining and report allocation.
             let mut sample = [0_u64; TICK_COLUMNS.len()];
             sample[0] = tick_start.elapsed().as_nanos() as u64;
+            #[cfg(feature = "mob-turn-profile")]
+            details.push(horizon_client::mobs::turn_profile::detail::finish());
             if trace && (tick + 1) % 10 == 0 {
                 let (hash, entities) = state_digest(&game);
                 eprintln!("repeat {repeat} tick {}: entities={entities} hash={hash}", tick + 1);
@@ -728,6 +734,12 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         #[cfg(feature = "mob-turn-profile")]
         {
             let row = repeat_rows.last_mut().unwrap();
+            row["work"] = json!(details.into_iter().map(|d| {
+                let searches: BTreeMap<_, _> = d.searches.into_iter()
+                    .map(|((goal, action), data)| (format!("{goal}.{action}"), data))
+                    .collect();
+                json!({"searches": searches, "post_ns": d.post_ns, "events": d.events})
+            }).collect::<Vec<_>>());
             let (timings, movement) = horizon_client::mobs::turn_profile::take();
             row["movement"] = json!({
                 "empty_entities": movement.empty_entities,
