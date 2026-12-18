@@ -172,6 +172,12 @@ index hits. With `--turn-profile`, inspect `summary FILE --turn-ticks
 (calls, heap pops, max pops in one search, ns), `events` (calls, ns)
 and `post_ns` by stage. Event handlers are inside dispatch.
 
+Use [`--paths melee`](melee-ae6e508.md) for selected player targets,
+ground surface adjustment and running attack retries. Compare with
+`--paths refresh` and `--paths melee-serial` using the same index
+setting. `--paths melee-verify` checks each reused result against
+live A* and also verifies indexed hits when enabled.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.

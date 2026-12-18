@@ -59,6 +59,12 @@ step cost and search limits before reuse. A miss runs the usual search.
 Selector decisions, RNG and navigation updates remain ordered. Deferred
 combat uses a separate optional ID lookup with live slot validation.
 
+[Melee planning](melee-ae6e508.md) also handles a running pursuit when
+its timer is at most one, including reduced selector turns. A player
+position on the snapshot is only a prediction. Target selection,
+visibility tests, retry draws, attack cooldowns and strikes stay ordered.
+The same ground search maps airborne goals to the surface in both paths.
+
 The [client manifest](../../crates/horizon-client/Cargo.toml) marks
 `upstream-parallel-mobs` as source retention only, incompatible with typed
 residency. The benchmark enables `mob-tick-bench`. The island design in items
