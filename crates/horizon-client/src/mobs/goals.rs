@@ -47,6 +47,12 @@ pub struct Cx<'a, 'w, 'l> {
     pub events: &'a mut Vec<MobEvent>,
 }
 pub trait Goal: std::fmt::Debug + Send + Sync {
+    /// Scheduling hint only. Never invoke can_use or consume RNG on a worker.
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    fn pursuit_due(&self, _now: i64) -> bool {
+        false
+    }
+
     fn flags(&self) -> u8;
     /// A goal that draws its first start delay in its constructor (a schooling fish's
     /// `FollowFlockLeaderGoal`): the delay again, when the mob's random is seeded afterwards.
@@ -116,6 +122,13 @@ pub struct GoalSelector {
     pub disabled: u8,
 }
 impl GoalSelector {
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(super) fn may_start_pursuit(&self, now: i64) -> bool {
+        self.goals
+            .iter()
+            .any(|g| !g.running && g.goal.pursuit_due(now))
+    }
+
     pub fn add(&mut self, priority: i32, goal: impl Goal + 'static) {
         self.add_boxed(priority, Box::new(goal));
     }
@@ -1475,6 +1488,8 @@ pub struct MeleeAttack {
     pub bite: Option<&'static str>,
 }
 impl MeleeAttack {
+    const CHECK_INTERVAL: i64 = 20;
+
     pub fn new(speed: f64, follow_unseen: bool) -> Self {
         Self {
             speed,
@@ -1516,12 +1531,17 @@ impl MeleeAttack {
     }
 }
 impl Goal for MeleeAttack {
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    fn pursuit_due(&self, now: i64) -> bool {
+        now.saturating_sub(self.last_check) >= Self::CHECK_INTERVAL
+    }
+
     goal_clone!();
     fn flags(&self) -> u8 {
         MOVE | LOOK
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if cx.w.game_time - self.last_check < 20 {
+        if cx.w.game_time - self.last_check < Self::CHECK_INTERVAL {
             return false;
         }
         self.last_check = cx.w.game_time;
@@ -4518,6 +4538,18 @@ mod melee_continue_tests {
     use crate::mobs::world::{test_player, with_test_world};
     use horizon_core::geometry::Vec3;
     use std::sync::Arc;
+
+    #[test]
+    fn pursuit_planning_waits_for_the_actual_goal_cooldown() {
+        let mut goals = GoalSelector::default();
+        let mut attack = MeleeAttack::new(1.0, true);
+        attack.last_check = 123;
+        goals.add(1, attack);
+        assert!(!goals.may_start_pursuit(142));
+        assert!(goals.may_start_pursuit(143));
+        goals.goals[0].running = true;
+        assert!(!goals.may_start_pursuit(144));
+    }
 
     /// Tick one `<MeleeAttack>` goal through the real selector.
     fn tick(goals: &mut GoalSelector, m: &mut Mob, world: &MobWorld) {

@@ -381,8 +381,8 @@ fn reset_fixture(
     game.creatures = Default::default();
     game.creatures.serial_collision_grid = std::env::var_os("MOB_TICK_BENCH_SERIAL_GRID").is_some();
     game.creatures.parallel_sweeps = std::env::var_os("MOB_TICK_BENCH_SWEEPS").is_some();
-    use horizon_client::mobs::seen_grid::{BodyMode, TerrainMode};
     use horizon_client::mobs::nav::PathMode;
+    use horizon_client::mobs::seen_grid::{BodyMode, TerrainMode};
     game.creatures.path_mode = match std::env::var("MOB_TICK_BENCH_PATHS").as_deref() {
         Ok("serial") => Some(PathMode::Serial),
         Ok("parallel") => Some(PathMode::Parallel),

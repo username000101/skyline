@@ -18,6 +18,7 @@ pub struct PathInputs<'a> {
     terrain: Terrain<'a>,
     catalog: &'a std::sync::Arc<horizon_world::attributes::entity::Catalog>,
     difficulty: u8,
+    now: i64,
     cursor: (u64, u64),
 }
 
@@ -28,6 +29,7 @@ impl<'a> MobWorld<'a> {
             terrain: self.into(),
             catalog: self.attributes,
             difficulty: self.difficulty.id,
+            now: self.game_time,
             cursor: self.world.chunks.touch_cursor(),
         })
     }
@@ -118,6 +120,7 @@ impl SeenGrid {
                     || m.extra.mount.is_some()
                     || m.ai.navigation_redirect.is_some()
                     || (super::super::dab::selector_tick(m) + 1 + i64::from(m.id)) % 2 != 0
+                    || !m.ai.goals.may_start_pursuit(input.now)
                 {
                     return None;
                 }

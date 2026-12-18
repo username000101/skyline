@@ -10,9 +10,9 @@ use horizon_core::geometry::Vec3;
 #[cfg(any(test, feature = "mob-sweeps"))]
 mod routes;
 #[cfg(any(test, feature = "mob-sweeps"))]
-pub use routes::{PathInputs, PathMode};
-#[cfg(any(test, feature = "mob-sweeps"))]
 pub(crate) use routes::Routes;
+#[cfg(any(test, feature = "mob-sweeps"))]
+pub use routes::{PathInputs, PathMode};
 
 enum FoundPath {
     None,
@@ -371,7 +371,8 @@ impl Mob {
             if evaluator != Evaluator::Walk || reach != 0 {
                 return None;
             }
-            grid.routes.lookup(self, w, &pm, targets, max_len, max_visited)
+            grid.routes
+                .lookup(self, w, &pm, targets, max_len, max_visited)
         });
         #[cfg(not(any(test, feature = "mob-sweeps")))]
         let planned: Option<(Option<Path>, bool)> = None;

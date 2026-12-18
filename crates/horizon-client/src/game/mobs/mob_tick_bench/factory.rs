@@ -58,7 +58,8 @@ impl Factory {
             for h in y..y + height {
                 for k in base..base + width {
                     for column in x - 4..=x + 4 {
-                        game.world.path_type_block_updated(BlockPos::new(column, h, k));
+                        game.world
+                            .path_type_block_updated(BlockPos::new(column, h, k));
                     }
                 }
             }
