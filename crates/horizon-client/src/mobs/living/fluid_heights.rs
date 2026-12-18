@@ -6,7 +6,37 @@ use crate::blocks::Fluid;
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::jmath::Floor;
 
-impl MobWorld<'_> {
+/// Read-only inputs shared by a batch of independent fluid measurements.
+#[derive(Clone, Copy)]
+pub struct Environment<'a> {
+    pub world: &'a crate::world::World,
+    pub facts: &'a crate::blocks::BlockFacts,
+    pub registry: &'a horizon_world::registry::BlockRegistry,
+}
+
+impl<'a> MobWorld<'a> {
+    pub fn environment(&self) -> Environment<'a> {
+        Environment {
+            world: self.world,
+            facts: self.facts,
+            registry: self.registry,
+        }
+    }
+
+    pub fn fluid_height(&self, x: i32, y: i32, z: i32) -> (Fluid, f64) {
+        self.environment().fluid_height(x, y, z)
+    }
+
+    pub fn fluids(&self, bounds: Aabb, eye_y: f64) -> Fluids {
+        self.fluids_from(bounds, bounds.min_position().y, eye_y)
+    }
+
+    pub fn fluids_from(&self, bounds: Aabb, bottom: f64, eye_y: f64) -> Fluids {
+        self.environment().fluids_from(bounds, bottom, eye_y)
+    }
+}
+
+impl Environment<'_> {
     /// FluidState.getHeight: a full block under the same fluid, else amount / 9.
     pub fn fluid_height(&self, x: i32, y: i32, z: i32) -> (Fluid, f64) {
         let f = self.facts.get(self.world.block(x, y, z));
@@ -19,12 +49,7 @@ impl MobWorld<'_> {
         }
         (f.fluid, f64::from(f.fluid_level) / 9.0)
     }
-    /// Entity.updateFluidHeightAndDoFluidPushing heights over the deflated box,
-    /// measured from the box's own bottom.
-    pub fn fluids(&self, bounds: Aabb, eye_y: f64) -> Fluids {
-        self.fluids_from(bounds, bounds.min_position().y, eye_y)
-    }
-    /// [`Self::fluids`] for a fluid interaction box another than the entity's
+    /// [`MobWorld::fluids`] for a fluid interaction box another than the entity's
     /// (a boat passenger's): `EntityFluidInteraction.update` finds the fluids
     /// in `bounds` deflated by 0.001 and measures each depth from `bottom`, the
     /// entity's own box bottom (`getBoundingBox().minY`).

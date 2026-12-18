@@ -1376,12 +1376,24 @@ impl Mob {
     /// Entity.updateFluidInteraction: the fluid state, then touching water
     /// resets the fall and entering it (after the first tick) splashes.
     pub(super) fn update_fluids(&mut self, w: &MobWorld, events: &mut Vec<MobEvent>) {
+        self.apply_fluid_measure(w, events, None);
+    }
+
+    pub(super) fn apply_fluid_measure(
+        &mut self,
+        w: &MobWorld,
+        events: &mut Vec<MobEvent>,
+        prepared: Option<Fluids>,
+    ) {
         let was_touching_water = self.fluids.in_water;
         let boat = self
             .fluids
             .boat
             .filter(|(id, _)| self.extra.mount == Some(*id));
-        let (measured, own_box) = self.fluid_interaction(w, boat.map(|(_, b)| b));
+        let (measured, own_box) = match prepared {
+            Some(fluids) if boat.is_none() => (fluids, true),
+            _ => self.fluid_interaction(w, boat.map(|(_, b)| b)),
+        };
         self.fluids = measured;
         self.fluids.boat = boat;
         let stamp = (own_box && self.extra.mount.is_none() && self.fluids.is_dry())
@@ -4725,6 +4737,7 @@ mod tests {
 
 #[path = "living/fluid_heights.rs"]
 mod fluid_heights;
+pub use fluid_heights::Environment;
 #[allow(dead_code)]
 pub mod section_writes;
 #[cfg(test)]

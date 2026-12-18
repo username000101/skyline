@@ -4,6 +4,10 @@
 use crate::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Axis};
 use horizon_core::jmath::Floor;
+#[cfg(any(test, feature = "mob-sweeps"))]
+mod bodies;
+#[cfg(any(test, feature = "mob-sweeps"))]
+pub use bodies::BodyMode;
 
 #[cfg(any(test, feature = "mob-sweeps"))]
 mod sweeps;
@@ -29,6 +33,8 @@ const DENSE_CELLS_PER_ENTRY: usize = 4;
 /// Snapshot indices by the column holding each box's minimum corner.
 #[derive(Default)]
 pub struct SeenGrid {
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    pub(crate) bodies: bodies::Bodies,
     #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) sweeps: sweeps::Sweeps,
     #[cfg(any(test, feature = "mob-sweeps"))]
@@ -80,6 +86,7 @@ impl SeenGrid {
         #[cfg(any(test, feature = "mob-sweeps"))]
         {
             self.sweeps.clear();
+            self.bodies.clear();
             self.terrain.active = false;
         }
         self.clear_lookup();

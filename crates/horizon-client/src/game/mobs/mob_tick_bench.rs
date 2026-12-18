@@ -378,7 +378,14 @@ fn reset_fixture(
     game.creatures = Default::default();
     game.creatures.serial_collision_grid = std::env::var_os("MOB_TICK_BENCH_SERIAL_GRID").is_some();
     game.creatures.parallel_sweeps = std::env::var_os("MOB_TICK_BENCH_SWEEPS").is_some();
-    use horizon_client::mobs::seen_grid::TerrainMode;
+    use horizon_client::mobs::seen_grid::{BodyMode, TerrainMode};
+    game.creatures.body_mode = match std::env::var("MOB_TICK_BENCH_BODIES").as_deref() {
+        Ok("serial") => Some(BodyMode::Serial),
+        Ok("parallel") => Some(BodyMode::Parallel),
+        Ok("verify") => Some(BodyMode::Verify),
+        Err(std::env::VarError::NotPresent) => None,
+        _ => return Err("Invalid MOB_TICK_BENCH_BODIES mode".into()),
+    };
     game.creatures.terrain_motion = match std::env::var("MOB_TICK_BENCH_TERRAIN").as_deref() {
         Ok("cached") => Some(TerrainMode::Cached),
         Ok("verify") => Some(TerrainMode::Verify),
@@ -680,6 +687,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         repeat_rows.push(json!({
             "tick_samples_ns": tick_samples,
             "terrain_masks": terrain_masks,
+            "body_hits": game.creatures.tick_grid.body_hits(),
             "terrain_moves": terrain_moves,
             "repeat": repeat,
             "entities": entities,
@@ -734,6 +742,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     let report = json!({
         "benchmark": "mob_tick_bench",
         "tick_columns": TICK_COLUMNS,
+        "body_mode": std::env::var("MOB_TICK_BENCH_BODIES").ok(),
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },
         "serial_collision_grid": game.creatures.serial_collision_grid,
         "parallel_sweeps": game.creatures.parallel_sweeps,

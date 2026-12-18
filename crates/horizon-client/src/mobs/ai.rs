@@ -1505,7 +1505,7 @@ pub fn finish_tick(
 }
 
 /// `Entity.isInWall`: whether a suffocating block collision shape intersects the mob's eye box.
-fn mob_in_wall(m: &Mob, w: &MobWorld) -> bool {
+pub(super) fn mob_in_wall(m: &Mob, w: &MobWorld) -> bool {
     let mut scene = crate::collisions::SceneCollisions {
         world: w.world,
         binding: w.collision,
@@ -2291,7 +2291,7 @@ mod noai_refill_air_tests {
 /// `Entity.isInWall` (minus the noPhysics early-out, which the caller applies):
 /// visit every cell covered by the thin eye box and ask whether a suffocating
 /// collision shape actually intersects it. Width multiplication is a float.
-fn in_wall(
+pub(super) fn in_wall(
     width: f32,
     eye: [f64; 3],
     mut intersects: impl FnMut(i32, i32, i32, &Aabb) -> bool,
@@ -2409,11 +2409,20 @@ fn base_tick(
     m.was_in_powder_snow = m.in_powder_snow;
     m.in_powder_snow = false;
     m.was_eye_in_water = m.fluids.eye_in_water;
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    let probe = w.others_grid.and_then(|grid| grid.bodies.lookup(m, w));
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    m.apply_fluid_measure(w, events, probe.map(|p| p.fluids(w)));
+    #[cfg(not(any(test, feature = "mob-sweeps")))]
     m.update_fluids(w, events);
     if m.species() == Species::Drowned {
         super::undead::drowned_update_swimming(m, w);
     }
-    let fire = crate::motion::environment::fire_contact(w.world, w.registry, m.bounds());
+    #[cfg(any(test, feature = "mob-sweeps"))]
+    let fire = probe.and_then(|p| p.fire(m, w));
+    #[cfg(not(any(test, feature = "mob-sweeps")))]
+    let fire: Option<f32> = None;
+    let fire = fire.unwrap_or_else(|| crate::motion::environment::fire_contact(w.world, w.registry, m.bounds()));
     let lava = m.fluids.in_lava;
     let contact_at = m.position;
     if fire > 0.0 {
@@ -2444,7 +2453,11 @@ fn base_tick(
     if m.alive() {
         // LivingEntity.baseTick: a suffocating shape intersects the eye. Entity.isInWall
         // is false under noPhysics, which Vex.tick holds while it ticks.
-        if m.species() != Species::Vex && mob_in_wall(m, w) {
+        #[cfg(any(test, feature = "mob-sweeps"))]
+        let clear = probe.is_some_and(|p| p.clear_eye(m, w));
+        #[cfg(not(any(test, feature = "mob-sweeps")))]
+        let clear = false;
+        if !clear && m.species() != Species::Vex && mob_in_wall(m, w) {
             m.damage(level, 1.0, Damage::of(DamageKind::InWall));
         }
         // Air supply and drowning (WaterAnimal.handleAirSupply for aquatic mobs).
