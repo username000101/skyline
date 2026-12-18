@@ -33,6 +33,31 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_tick_percentiles_use_individual_samples_and_the_same_worst_tick(self):
+        samples = [[i * 1_000_000, 0, 0, 0, 0, 0, 1] for i in range(1, 101)]
+        samples[0][-1] = 900
+        samples[-1][-1] = 700
+        stats = bench.tick_stats(reversed(samples))
+        self.assertEqual([stats[k] // 1_000_000 for k in ("p50", "p95", "p99", "maximum")],
+                         [50, 95, 99, 100])
+        self.assertEqual(stats["over"], 50)
+        self.assertEqual(stats["worst"]["creature_loop"], 700)
+
+    def test_incomplete_tick_traces_and_mixed_populations_are_rejected(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        for record in report["records"]:
+            raw = record["raw"]
+            raw["tick_columns"] = bench.TICK_COLUMNS
+            for repeat in raw["repeats_detail"]:
+                repeat["tick_samples_ns"] = [[100, 0, 0, 90, 2, 1, 80]] * 80
+        bench.analyze(report)
+        raw["mobs"] = 6000
+        with self.assertRaisesRegex(ValueError, "Inconsistent mobs"):
+            bench.analyze(report)
+        repeat["tick_samples_ns"].pop()
+        with self.assertRaisesRegex(ValueError, "per-tick"):
+            bench.analyze(report)
+
     def test_factory_requires_motion_and_stable_press_outcomes(self):
         report = series("mobs", [mobs(100), mobs(100)])
         for record in report["records"]:

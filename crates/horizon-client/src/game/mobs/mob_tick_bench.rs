@@ -88,6 +88,13 @@ const POND: (i32, i32, i32, i32) = (28, 52, 28, 52);
 /// take the low ids, so nothing collides.
 const FIRST_SPAWN_ID: u32 = 1_000_000;
 
+// Synchronized samples for tail analysis. The snapshot is outside the
+// borrowed turn cursor. Some spans nest, so never sum the whole row.
+const TICK_COLUMNS: [&str; 7] = [
+    "total", "factory_motion", "tick_blocks", "tick_mobs",
+    "creature_snapshot", "creature_prepare", "creature_loop",
+];
+
 /// Phases reported per tick, slowest first in the printed table. `total` is
 /// the wall time of the whole bench tick (blocks, items and mobs), measured
 /// outside the spans; the rest are span sums.
@@ -629,8 +636,10 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         let mut phase_ns: BTreeMap<&'static str, f64> = BTreeMap::new();
         let mut contacts = Contacts::default();
         let mut factory = factory::Factory::default();
+        let mut tick_samples = Vec::with_capacity(config.ticks);
         let started = Instant::now();
         for tick in 0..config.ticks {
+            let tick_start = Instant::now();
             if config.factory {
                 horizon_client::spans::time("factory_motion", || factory.drive(&mut game, tick))?;
             }
@@ -644,13 +653,21 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             if config.factory {
                 factory.observe(&game, tick)?;
             }
+            // Exclude trace hashing, span draining and report allocation.
+            let mut sample = [0_u64; TICK_COLUMNS.len()];
+            sample[0] = tick_start.elapsed().as_nanos() as u64;
             if trace && (tick + 1) % 10 == 0 {
                 let (hash, entities) = state_digest(&game);
                 eprintln!("repeat {repeat} tick {}: entities={entities} hash={hash}", tick + 1);
             }
             for span in horizon_client::spans::take_raw() {
-                *phase_ns.entry(span.name).or_default() += f64::from(span.ms) * 1e6;
+                let ns = f64::from(span.ms) * 1e6;
+                *phase_ns.entry(span.name).or_default() += ns;
+                if let Some(i) = TICK_COLUMNS[1..].iter().position(|&s| s == span.name) {
+                    sample[i + 1] += ns.round() as u64;
+                }
             }
+            tick_samples.push(sample);
         }
         let total = started.elapsed().as_secs_f64() * 1e9 / config.ticks as f64;
         let (hash, entities) = state_digest(&game);
@@ -661,6 +678,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         }
         let (terrain_masks, terrain_moves) = game.creatures.tick_grid.terrain_stats();
         repeat_rows.push(json!({
+            "tick_samples_ns": tick_samples,
             "terrain_masks": terrain_masks,
             "terrain_moves": terrain_moves,
             "repeat": repeat,
@@ -715,6 +733,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     }
     let report = json!({
         "benchmark": "mob_tick_bench",
+        "tick_columns": TICK_COLUMNS,
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },
         "serial_collision_grid": game.creatures.serial_collision_grid,
         "parallel_sweeps": game.creatures.parallel_sweeps,

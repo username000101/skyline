@@ -92,7 +92,7 @@ def isolated(root, workers):
 
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
-             serial_grid=False, sweeps=False, terrain=None):
+             serial_grid=False, sweeps=False, terrain=None, population=1500):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -115,10 +115,11 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
         if suite == "mobs":
             extra = ["--scene", scene] if scene != "flat" else []
             invoke("--resources", resources, "--work-dir", root / "world",
-                   "--seed", "1234", "--mobs", "1500", "--ticks", "80",
+                   "--seed", "1234", "--mobs", str(population), "--ticks", "80",
                    "--warmup", "20", "--spawning", "off", "--repeats", "5",
                    "--json", root / "mobs.json", *extra)
             raw = json.loads((root / "mobs.json").read_text(encoding="utf-8"))
+            require(raw["mobs"] == population, "Unexpected mob population")
             require(raw.get("scene", "flat") == scene, "Unexpected mob scene")
             require(raw.get("serial_collision_grid", False) is serial_grid,
                     "Requested collision grid mode unavailable")
@@ -143,6 +144,7 @@ def collect(args):
     require(not args.turn_profile or suite == "mobs", "Only mobs accepts --turn-profile")
     require(not args.descent or args.turn_profile, "--descent requires --turn-profile")
     require(not args.scene or suite == "mobs", "Only mobs accepts --scene")
+    require(not args.population or suite == "mobs", "Only mobs accepts --population")
     require(not args.serial_grid or suite == "mobs", "Only mobs accepts --serial-grid")
     require(not args.sweeps or (suite == "mobs" and not args.serial_grid),
             "--sweeps requires mobs with fused grid")
@@ -183,7 +185,8 @@ def collect(args):
         for w in workers[offset:] + workers[:offset]:
             print(f"{suite} {i+1}/{args.runs}, workers={w or 'internal'}", file=sys.stderr)
             raw = run_once(exe, suite, resources, w, descent=args.descent, scene=args.scene or "flat",
-                           serial_grid=args.serial_grid, sweeps=args.sweeps, terrain=args.terrain)
+                           serial_grid=args.serial_grid, sweeps=args.sweeps, terrain=args.terrain,
+                           population=args.population or 1500)
             report["records"].append({"workers": w, "raw": raw})
     require(command("git", "rev-parse", "HEAD") == revision and digest(exe) == report["binary_sha256"],
             "Revision or executable changed during the run")
@@ -230,7 +233,7 @@ def normalize(suite, raw, w):
         return rows, raw["repeats"]
     if suite == "mobs":
         require(raw["benchmark"] == "mob_tick_bench" and raw["seed"] == 1234
-                and raw["mobs"] == 1500 and raw["ticks_per_repeat"] == 80
+                and raw["mobs"] in (1500, 6000) and raw["ticks_per_repeat"] == 80
                 and raw["warmup_ticks"] == 20 and raw["spawning"] is False,
                 "Unexpected mob fixture")
         signature = raw["repeat_hash"], raw["repeat_entities"]
@@ -239,6 +242,15 @@ def normalize(suite, raw, w):
                 and signature[0] and signature[1] > 0
                 and all((r["hash"], r["entities"]) == signature for r in repeats),
                 f"Mob state diverged at {w} workers")
+        signature += (raw["mobs"],)
+        if "tick_columns" in raw or any("tick_samples_ns" in r for r in repeats):
+            require(raw.get("tick_columns") == TICK_COLUMNS, "Unexpected tick columns")
+            for repeat in repeats:
+                samples = repeat.get("tick_samples_ns")
+                require(isinstance(samples, list) and len(samples) == raw["ticks_per_repeat"]
+                        and all(isinstance(row, list) and len(row) == len(TICK_COLUMNS)
+                                and all(type(t) is int and t >= 0 for t in row) and row[0] > 0
+                                for row in samples), "Invalid per-tick timings")
         terrain = raw.get("terrain_motion")
         require(terrain is None or (terrain in TERRAIN_MODES and raw.get("serial_collision_grid") is False),
                 "Invalid terrain mode")
@@ -321,6 +333,8 @@ def analyze(report):
         counts[w] += 1
         rows, state = normalize(suite, record["raw"], w)
         if suite == "mobs":
+            require(record["raw"].get("tick_columns") == report["records"][0]["raw"].get("tick_columns"),
+                    "Mixed per-tick instrumentation")
             require(record["raw"].get("terrain_motion") ==
                     report["records"][0]["raw"].get("terrain_motion"), "Mixed terrain modes")
             require(record["raw"].get("parallel_sweeps") is
@@ -397,6 +411,34 @@ def turn_samples(report):
 
 
 MOB_SCENES = ("flat", "contacts", "factory")
+TICK_COLUMNS = ["total", "factory_motion", "tick_blocks", "tick_mobs",
+                "creature_snapshot", "creature_prepare", "creature_loop"]
+
+
+def tick_stats(rows):
+    """Nearest ranks across individual ticks. Keep the worst tick's own phases."""
+    ordered = sorted(rows, key=lambda row: row[0])
+    n = len(ordered)
+    stats = {f"p{p}": ordered[(p * n - 1) // 100][0] for p in (50, 95, 99)}
+    return dict(stats, maximum=ordered[-1][0], over=sum(row[0] > 50_000_000 for row in ordered),
+                n=n, worst=dict(zip(TICK_COLUMNS, ordered[-1], strict=True)))
+
+
+def show_ticks(report):
+    first = report["records"][0]["raw"]
+    if "tick_columns" not in first:
+        return
+    print(f"Individual ticks ({first['mobs']} mobs, ms, nearest rank)")
+    print("lanes      p50      p95      p99      max    >50ms / ticks")
+    for w in report["workers"]:
+        stats = tick_stats(row for r in report["records"] if r["workers"] == w
+                           for repeat in r["raw"]["repeats_detail"] for row in repeat["tick_samples_ns"])
+        times = " ".join(f"{stats[k] / 1e6:8.3f}" for k in ("p50", "p95", "p99", "maximum"))
+        print(f"{w:5} {times}    {stats['over']}/{stats['n']}")
+        print("  Max tick spans (nested, ms) " + ", ".join(
+            f"{k} {v / 1e6:.3f}" for k, v in stats["worst"].items() if k != "total"))
+
+
 TERRAIN_MODES = ("cached", "verify", "serial", "rebuild", "local", "local-verify")
 
 
@@ -494,6 +536,7 @@ def main(argv=None):
     run.add_argument("--runs", type=int, default=3)
     run.add_argument("--workers", type=int, nargs="+")
     run.add_argument("--scene", choices=MOB_SCENES, help="Mob fixture layout")
+    run.add_argument("--population", type=int, choices=(1500, 6000), help="Initial mob count")
     run.add_argument("--serial-grid", action="store_true",
                      help="Build the collision grid on the server without changing other tick phases")
     run.add_argument("--sweeps", action="store_true",
@@ -539,6 +582,11 @@ def main(argv=None):
                     if max(deltas.values()) > args.fail_over:
                         return 1
         if isinstance(report, dict) and report.get("suite") == "mobs":
+            if args.action == "compare" and "tick_columns" in base["records"][0]["raw"]:
+                print("Baseline")
+                show_ticks(base)
+                print("Candidate")
+            show_ticks(report)
             show_grid(report)
         if ("mob_factory", 1) in pool:
             factory = report["records"][0]["raw"]["repeats_detail"][0]["factory"]
