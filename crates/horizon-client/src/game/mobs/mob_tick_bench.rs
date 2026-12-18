@@ -380,6 +380,7 @@ fn reset_fixture(
     game.orbs.clear();
     game.creatures = Default::default();
     game.creatures.serial_collision_grid = std::env::var_os("MOB_TICK_BENCH_SERIAL_GRID").is_some();
+    game.creatures.indexed_hits = std::env::var_os("MOB_TICK_BENCH_INDEXED_HITS").is_some();
     game.creatures.parallel_sweeps = std::env::var_os("MOB_TICK_BENCH_SWEEPS").is_some();
     use horizon_client::mobs::nav::PathMode;
     use horizon_client::mobs::seen_grid::{BodyMode, TerrainMode};
@@ -387,6 +388,9 @@ fn reset_fixture(
         Ok("serial") => Some(PathMode::Serial),
         Ok("parallel") => Some(PathMode::Parallel),
         Ok("verify") => Some(PathMode::Verify),
+        Ok("refresh") => Some(PathMode::Refresh),
+        Ok("refresh-serial") => Some(PathMode::RefreshSerial),
+        Ok("refresh-verify") => Some(PathMode::RefreshVerify),
         Err(std::env::VarError::NotPresent) => None,
         _ => return Err("Invalid MOB_TICK_BENCH_PATHS mode".into()),
     };
@@ -713,6 +717,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             "tick_samples_ns": tick_samples,
             "terrain_masks": terrain_masks,
             "path_counts": path_counts,
+            "combat_lookups": game.creatures.combat_lookups.load(std::sync::atomic::Ordering::Relaxed),
             "body_hits": game.creatures.tick_grid.body_hits(),
             "terrain_moves": terrain_moves,
             "repeat": repeat,
@@ -776,6 +781,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     let report = json!({
         "benchmark": "mob_tick_bench",
         "tick_columns": TICK_COLUMNS,
+        "indexed_hits": game.creatures.indexed_hits,
         "path_mode": std::env::var("MOB_TICK_BENCH_PATHS").ok(),
         "body_mode": std::env::var("MOB_TICK_BENCH_BODIES").ok(),
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },

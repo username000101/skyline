@@ -33,6 +33,22 @@ def chunks():
 
 
 class SkylineBenchTests(unittest.TestCase):
+    def test_combat_lookups_must_be_enabled_and_consistent_across_workers(self):
+        report = series("mobs", [mobs(100), mobs(100)])
+        for item in report["records"]:
+            raw = item["raw"]
+            raw["indexed_hits"] = True
+            for repeat in raw["repeats_detail"]:
+                repeat["combat_lookups"] = 20
+        bench.analyze(report)
+        raw["indexed_hits"] = False
+        with self.assertRaisesRegex(ValueError, "combat lookups"):
+            bench.analyze(report)
+        for repeat in raw["repeats_detail"]:
+            repeat["combat_lookups"] = 0
+        with self.assertRaisesRegex(ValueError, "Mixed combat"):
+            bench.analyze(report)
+
     def test_work_profile_checks_node_totals_and_includes_absent_callers(self):
         row = dict(searches={"Melee.tick": [2, 9, 6, 42]}, events={"hit": [1, 30]},
                    post_ns={"dispatch": 40})
@@ -62,6 +78,10 @@ class SkylineBenchTests(unittest.TestCase):
         repeat.update(shared_collision_grids=80)
         repeat["path_counts"][20] = [32, 18]
         bench.analyze(report)
+        with self.assertRaisesRegex(ValueError, "Verification timings"):
+            bench.compare(report, report)
+        for record in report["records"]:
+            record["raw"]["path_mode"] = "refresh-verify"
         with self.assertRaisesRegex(ValueError, "Verification timings"):
             bench.compare(report, report)
         repeat["path_counts"][20] = [0, 1]
