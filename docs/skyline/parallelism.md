@@ -23,13 +23,19 @@ The caller repairs changed slots and builds the remaining indexes. Optional
 movement sweeps use conservative candidate sets. Turns see immediate
 grid updates and callback repairs remain ordered.
 
-The [game dispatch](entities-a495c46.md) builds both grid and ID index
+The [initial game dispatch](entities-a495c46.md) builds both grid and ID index
 in the shared snapshot scope from 4096 mobs with four or more lanes.
 The existing no-mod and helper availability checks apply. The ordered
 fallback builds both indexes on the server. Dense jobs include pursuit
 starts and ground refreshes, plus body measurements from eight lanes.
 From 6000 mobs with at least eight lanes, also predict retries for
 moving targets. No job advances a goal or consumes random numbers.
+
+[Adaptive scheduling](scheduler-25e028a.md) uses those thresholds on
+cold start. Each dimension compares adjacent modes over paired ticks
+and backs off if prepared work goes unused. The outer parallel tick
+setting, helper availability and mod gates retain priority. A scheduling
+trial cannot change the logical tick rate or choose an RNG stream.
 
 The [terrain experiment](terrain-ca2dc84.md) divides immutable floor and
 clearance checks by chunk and feet height within the snapshot scope.

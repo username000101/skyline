@@ -185,6 +185,14 @@ Use `--paths filtered-verify` to check reuse and exclude those times
 from comparisons. Game cutoffs do not constrain explicit benchmark
 requests. Select `--indexed-hits` and body preparation independently.
 
+Use [`--scheduler adaptive --indexed-hits`](scheduler-25e028a.md) for
+game dispatch, `--scheduler static --indexed-hits` for the previous
+cutoffs or `--scheduler verify --indexed-hits` to validate reuse.
+These modes own grid, body and path selection. Omit the manual job
+options. Each repeat's `dispatch` lists the mode actually used per tick.
+The summary counts ticks per mode. Ordered still permits the base
+snapshot job. Verification runs are excluded from timing comparisons.
+
 Use `--scene contacts` to exercise [chunk-edge contacts](contacts-c534ac4.md).
 The default scene remains `flat`. Comparisons require matching scenes, end
 states and contact counts. Only the profiler accepts `--descent`.

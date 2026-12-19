@@ -35,10 +35,12 @@ led to parallel navigation refreshes and checked combat lookups.
 [Melee pursuit planning](melee-ae6e508.md) reduced
 the dense tick 21 peak but produced many unused paths on later ticks.
 [Entity tick integration](entities-a495c46.md) enables checked combat
-slots in game and limits additional snapshot jobs by population and
-available lanes. The movement filter cut dense preparations by 54.5%.
-Validate the cutoffs on additional CPUs and in playable worlds before
-expanding dispatch. Keep terrain masks and swept candidates opt-in.
+slots in game. The movement filter cut dense preparations by 54.5%.
+[Adaptive scheduling](scheduler-25e028a.md) uses the cutoffs for initial
+placement and then compares measured work within each dimension.
+Long dense fixtures diverge even on the archived serial build. Track
+that divergence and validate real worlds and other CPUs before widening
+dispatch. Keep terrain masks and swept candidates opt-in.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.
