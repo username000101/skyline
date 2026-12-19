@@ -1,4 +1,4 @@
-//! Benchmark-only walkable corridors. Workers certify the floor and body
+//! Walkable corridors for grounded movement. Workers certify the floor and body
 //! clearance. The ordered turn checks the actual sweep, including its halo.
 use super::{Aabb, Axis, Floor, FxHashMap, SeenGrid};
 use crate::{chunk::Section, chunk_map::ChunkMap, mobs::Seen};
@@ -116,8 +116,8 @@ fn walkable(chunks: &ChunkMap, binding: &BlockCollisionRegistry<'_>, (cx, y, cz)
 }
 
 impl SeenGrid {
-    /// One benchmark fixture owns one fixed registry. Fixture reset drops
-    /// the cache. Local mode revalidates the two section identities after
+    /// Keep a grid with its owning game and immutable collision registry.
+    /// Local mode revalidates the two section identities after
     /// any world touch, including a column replacement or a lost change log.
     pub fn prepare_terrain(
         &mut self,
@@ -156,6 +156,11 @@ impl SeenGrid {
             if let std::collections::hash_map::Entry::Vacant(slot) = plan.masks.entry(key) {
                 slot.insert(Entry::default());
                 plan.pending.push(key);
+                // Bound new work on sparse levels. A missing neighbor
+                // always sends the whole sweep through the live resolver.
+                if local && plan.pending.len() >= (rows.len() / 8).max(64) {
+                    break;
+                }
             }
         }
         if !plan.pending.is_empty() {

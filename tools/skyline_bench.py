@@ -281,6 +281,9 @@ def normalize(suite, raw, w):
         bodies = raw.get("body_mode")
         paths = raw.get("path_mode")
         scheduler = raw.get("scheduler")
+        scheduled = raw.get("scheduled_terrain", False)
+        require(type(scheduled) is bool and (not scheduled or scheduler in ("adaptive", "verify")),
+                "Invalid terrain scheduler")
         if scheduler is not None:
             require(scheduler in ("static", "adaptive", "verify")
                     and raw.get("serial_collision_grid") is False
@@ -325,7 +328,7 @@ def normalize(suite, raw, w):
                 if "terrain_motion" in raw:
                     masks, moves = repeat.get("terrain_masks"), repeat.get("terrain_moves")
                     require(type(masks) is int and masks >= 0 and type(moves) is int and moves >= 0
-                            and (not masks or (terrain and shared)) and (not moves or masks),
+                            and (not masks or ((terrain or scheduled) and shared)) and (not moves or masks),
                             "Invalid terrain counters")
                 if "path_mode" in raw:
                     counts = repeat.get("path_counts")
@@ -405,6 +408,9 @@ def analyze(report):
         if suite == "mobs":
             require(record["raw"].get("scheduler") == report["records"][0]["raw"].get("scheduler"),
                     "Mixed scheduler modes")
+            require(record["raw"].get("scheduled_terrain", False) ==
+                    report["records"][0]["raw"].get("scheduled_terrain", False),
+                    "Mixed terrain scheduling")
             require(record["raw"].get("body_mode") == report["records"][0]["raw"].get("body_mode"),
                     "Mixed body modes")
             require(record["raw"].get("path_mode") == report["records"][0]["raw"].get("path_mode"),
@@ -585,7 +591,7 @@ def show_grid(report):
         if runs[0].get("parallel_sweeps"):
             hits = sum(t["sweep_hits"] for run in runs for t in run["repeats_detail"])
             extra = f"  {hits} planned sweeps used"
-        if mode := runs[0].get("terrain_motion"):
+        if mode := runs[0].get("terrain_motion") or ("scheduled" if runs[0].get("scheduled_terrain") else None):
             masks = sum(t["terrain_masks"] for run in runs for t in run["repeats_detail"])
             moves = sum(t["terrain_moves"] for run in runs for t in run["repeats_detail"])
             extra += f"  {mode} terrain, {masks} masks built, {moves} moves resolved"

@@ -9,9 +9,7 @@ pub use bodies::BodyMode;
 
 #[cfg(any(test, feature = "mob-sweeps"))]
 mod sweeps;
-#[cfg(any(test, feature = "mob-sweeps"))]
 mod terrain;
-#[cfg(any(test, feature = "mob-sweeps"))]
 pub use terrain::TerrainMode;
 
 /// Width of a grid column, in blocks. Wide enough that a push query (a mob's
@@ -35,7 +33,6 @@ pub struct SeenGrid {
     pub(crate) bodies: bodies::Bodies,
     #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) sweeps: sweeps::Sweeps,
-    #[cfg(any(test, feature = "mob-sweeps"))]
     pub(crate) terrain: terrain::Terrain,
     /// List index by packed column, for spread-out snapshots.
     sparse: FxHashMap<u64, u32>,
@@ -97,10 +94,8 @@ impl SeenGrid {
     /// `Vec<u32>` pool so steady-state ticks make zero heap allocations.
     pub fn rebuild(&mut self, boxes: impl Iterator<Item = Aabb>) {
         #[cfg(any(test, feature = "mob-sweeps"))]
-        {
-            self.sweeps.clear();
-            self.terrain.active = false;
-        }
+        self.sweeps.clear();
+        self.terrain.active = false;
         self.bodies.clear();
         self.routes.clear();
         self.clear_lookup();

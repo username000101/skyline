@@ -1496,6 +1496,7 @@ impl Game<'_> {
         &mut self,
         uuid: Option<[i32; 4]>,
         plan: Option<scheduler::Plan>,
+        use_terrain: bool,
     ) -> (Vec<Seen>, bool, bool) {
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
         if self.mobs.is_empty() {
@@ -1504,11 +1505,19 @@ impl Game<'_> {
         use horizon_client::mobs::{nav::PathMode, seen_grid::BodyMode};
         use scheduler::Plan;
         #[cfg(feature = "mob-tick-bench")]
-        let (sweeps, terrain) = (self.creatures.parallel_sweeps, self.creatures.terrain_motion);
+        let sweeps = self.creatures.parallel_sweeps;
         #[cfg(feature = "mob-tick-bench")]
         let verify = self.creatures.scheduler_mode == Some("verify");
         #[cfg(not(feature = "mob-tick-bench"))]
         let verify = false;
+        use horizon_client::mobs::seen_grid::TerrainMode;
+        let terrain = use_terrain.then_some(if verify {
+            TerrainMode::LocalVerify
+        } else {
+            TerrainMode::Local
+        });
+        #[cfg(feature = "mob-tick-bench")]
+        let terrain = self.creatures.terrain_motion.or(terrain);
         let (fuse, path_mode, body_mode) = match plan {
             Some(plan) => {
                 let paths = match (plan, verify) {
@@ -1545,7 +1554,6 @@ impl Game<'_> {
             let mut climb = || climbing.extend(mobs.iter().map(|m| m.on_climbable(&w)));
             // Ladder hooks stay on the server. Only immutable chunk storage
             // and the collision registry enter the optional terrain pass.
-            #[cfg(feature = "mob-tick-bench")]
             let (chunks, binding) = (&w.world.chunks, w.collision);
             let environment = w.environment();
             let paths = path_mode.and_then(|mode| Some((mode, w.path_inputs()?)));
@@ -1565,7 +1573,6 @@ impl Game<'_> {
                             if sweeps {
                                 grid.prepare_sweeps(rows);
                             }
-                            #[cfg(feature = "mob-tick-bench")]
                             if let Some(mode) = terrain {
                                 grid.prepare_terrain(rows, chunks, binding, mode);
                             }
@@ -1717,12 +1724,12 @@ impl Game<'_> {
             && !horizon_threads::serial_tick_all()
             && mod_api::__private::mods().is_empty();
         let adaptive = automatic && eligible;
-        let plan = if adaptive {
+        let (plan, use_terrain) = if adaptive {
             let scheduler = self.creatures.schedulers.entry(level_id).or_default();
-            Some(scheduler.choose(count, lanes))
+            (Some(scheduler.choose(count, lanes)), scheduler.terrain())
         } else {
             self.creatures.schedulers.remove(level_id);
-            managed.then(|| scheduler::Plan::initial(count, lanes))
+            (managed.then(|| scheduler::Plan::initial(count, lanes)), false)
         };
         // Include both the preparation cost and the resulting live work.
         // On ordered trials the helper snapshot still runs without the grid.
@@ -1736,7 +1743,7 @@ impl Game<'_> {
         });
         let (mut snapshot, grid_ready, shared) =
             horizon_client::spans::time("creature_snapshot", || {
-                self.prepare_creature_snapshot(uuid, plan)
+                self.prepare_creature_snapshot(uuid, plan, use_terrain)
             });
         #[cfg(feature = "mob-tick-bench")]
         if let Some(plan) = plan {

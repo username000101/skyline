@@ -10,6 +10,14 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_detects_missed_cross_chunk_contact_even_without_audit(self):
+        row = dict(hash="same", entities=1, trajectory=[], tick_samples_ns=[[1]],
+                   contacts={"cross_chunk_steps": 1})
+        raw = dict(repeat_seeds=True, deterministic=True, audit=False,
+                   repeats_detail=[row, dict(row, contacts={"cross_chunk_steps": 0})])
+        with self.assertRaisesRegex(ValueError, "cross-chunk"):
+            skyline_soak.check(raw, 1, 2, False, None)
+
     def test_detects_transient_divergence_even_if_final_states_match(self):
         row = dict(hash="same", entities=1, trajectory=["a", "b", "c"], tick_samples_ns=[[1]] * 3)
         raw = dict(repeat_seeds=True, deterministic=True, audit=True, repeats_detail=[row, row])
@@ -82,12 +90,14 @@ class SkylineBenchTests(unittest.TestCase):
         for record in report["records"]:
             raw = record["raw"]
             raw.update(serial_collision_grid=False, scheduler="adaptive", path_mode=None, body_mode=None)
+            raw.update(terrain_motion=None, scheduled_terrain=True)
             raw["phases"] = {p: {"samples_ns_per_tick": [10] * 5}
                              for p in ("creature_snapshot", "creature_collision_prepare")}
             for repeat in raw["repeats_detail"]:
                 repeat.update(shared_collision_grids=0, dispatch=["ordered"] * 80,
-                              path_counts=[[0, 0]] * 80, body_hits=0)
+                              path_counts=[[0, 0]] * 80, body_hits=0, terrain_masks=0, terrain_moves=0)
         repeat["shared_collision_grids"] = 1
+        repeat.update(terrain_masks=3, terrain_moves=12)
         repeat["dispatch"][12] = "starts"
         repeat["path_counts"][12] = [32, 30]
         bench.analyze(report)

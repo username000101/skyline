@@ -948,7 +948,6 @@ impl Mob {
         #[cfg(not(feature = "mob-turn-profile"))]
         let enabled = true;
         let stopped = enabled && entities.is_empty() && self.resting_on_cube(w, bounds, wanted);
-        #[cfg(any(test, feature = "mob-sweeps"))]
         let terrain = w.others_grid.and_then(|grid| {
             if !grid.terrain.active
                 || stopped
@@ -965,8 +964,6 @@ impl Mob {
             }
             grid.terrain.resolve(&w.world.chunks, bounds, wanted)
         });
-        #[cfg(not(any(test, feature = "mob-sweeps")))]
-        let terrain: Option<(Vec3, bool)> = None;
         let resolve = || {
             crate::move_gate::scene_resolve_in_border_with(
                 gate,
@@ -3126,6 +3123,23 @@ mod tests {
                 g.prepare_terrain(&rows, &world.chunks, w.collision, TerrainMode::LocalVerify);
                 g.terrain_stats().0
             };
+            // Exhaust this pass on distant columns before reaching
+            // the other side of the seam. Never accept a partial sweep.
+            let mut sparse = vec![rows[0].clone()];
+            for x in 2..101 {
+                sparse.push(
+                    Mob::new(x, kind.clone(), Vec3::new(16.0 * f64::from(x), 64.0, 8.0), 0.0)
+                        .seen(None, w.items.unwrap()),
+                );
+            }
+            sparse.push(rows[1].clone());
+            grid.prepare_terrain(&sparse, &world.chunks, w.collision, TerrainMode::Local);
+            assert!(
+                grid.terrain
+                    .resolve(&world.chunks, rows[0].bounds, Vec3::new(0.75, -0.125, 0.0))
+                    .is_none()
+            );
+            grid = SeenGrid::default();
             let travel = |world: &crate::world::World, g: &SeenGrid, slot: usize| {
                 g.terrain.resolve(
                     &world.chunks,

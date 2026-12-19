@@ -65,6 +65,8 @@ pub(super) struct Scheduler {
     up: bool,
     remaining: usize,
     trial: Option<Trial>,
+    terrain: bool,
+    terrain_trial: Option<Trial>,
     wasted: usize,
     missed_bodies: usize,
     busy_ticks: u32,
@@ -78,6 +80,15 @@ struct Trial {
 }
 
 impl Trial {
+    fn new(candidate: Plan) -> Self {
+        Self {
+            candidate,
+            samples: 0,
+            first: 0.0,
+            gains: [0.0; PAIRS],
+        }
+    }
+
     // Alternate AB and BA to limit drift and selector parity bias.
     fn candidate_turn(&self) -> bool {
         matches!(self.samples % 4, 1 | 2)
@@ -133,6 +144,14 @@ impl Scheduler {
         }
     }
 
+    pub(super) fn terrain(&self) -> bool {
+        self.terrain
+            ^ self
+                .terrain_trial
+                .as_ref()
+                .is_some_and(Trial::candidate_turn)
+    }
+
     pub(super) fn observe(
         &mut self,
         count: usize,
@@ -144,10 +163,23 @@ impl Scheduler {
         // A quiet ordered level has no reason to spend time testing the
         // grid. Track pressure even while waiting to retry or in a trial.
         self.busy_ticks = (self.busy_ticks << 1) | u32::from(elapsed_ns >= 25_000_000);
+        if let Some(t) = &mut self.terrain_trial {
+            self.remaining = self.remaining.saturating_sub(1);
+            if let Some(accept) = t.record(cost) {
+                if accept {
+                    self.terrain = !self.terrain;
+                }
+                self.terrain_trial = None;
+            }
+            return;
+        }
         if let Some(t) = &mut self.trial {
             if let Some(accept) = t.record(cost) {
                 if accept {
                     self.current = t.candidate;
+                    if self.current == Plan::Ordered {
+                        self.terrain = false;
+                    }
                 }
                 self.trial = None;
                 self.remaining = RECHECK;
@@ -171,6 +203,9 @@ impl Scheduler {
             } else {
                 self.current.lower()
             };
+            if self.current == Plan::Ordered {
+                self.terrain = false;
+            }
             self.missed_bodies = 0;
             self.remaining = SETTLE;
             self.up = true;
@@ -178,6 +213,14 @@ impl Scheduler {
             return;
         }
         self.remaining = self.remaining.saturating_sub(1);
+        // Compare geometry between plan trials with identical AI jobs.
+        // Recheck even quiet levels if they already pay for terrain.
+        if self.remaining == RECHECK - SETTLE
+            && self.current != Plan::Ordered
+            && (self.terrain || (self.busy_ticks & 0x00ff_ffff).count_ones() >= 6)
+        {
+            self.terrain_trial = Some(Trial::new(self.current));
+        }
         if self.remaining != 0 {
             return;
         }
@@ -193,18 +236,31 @@ impl Scheduler {
             self.current.lower()
         };
         self.up = candidate == self.current.lower();
-        self.trial = Some(Trial {
-            candidate,
-            samples: 0,
-            first: 0.0,
-            gains: [0.0; PAIRS],
-        });
+        self.trial = Some(Trial::new(candidate));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_tracks_movement_cost_without_changing_the_ai_plan() {
+        let mut scheduler = Scheduler::default();
+        for (ticks, useful) in [(100, true), (130, false)] {
+            for _ in 0..ticks {
+                scheduler.choose(6000, 8);
+                let elapsed = if scheduler.terrain() == useful {
+                    28_000_000
+                } else {
+                    38_000_000
+                };
+                scheduler.observe(6000, elapsed, (0, 0), 6000);
+            }
+            assert_eq!(scheduler.choose(6000, 8), Plan::Pursuits);
+            assert_eq!(scheduler.terrain(), useful);
+        }
+    }
 
     #[test]
     fn a_quiet_population_waits_for_sustained_pressure_before_testing_the_grid() {

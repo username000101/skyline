@@ -877,6 +877,8 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         "tick_columns": TICK_COLUMNS,
         "indexed_hits": game.creatures.indexed_hits,
         "scheduler": game.creatures.scheduler_mode,
+        "scheduled_terrain": matches!(game.creatures.scheduler_mode, Some("adaptive" | "verify"))
+            && game.creatures.terrain_motion.is_none(),
         "path_mode": std::env::var("MOB_TICK_BENCH_PATHS").ok(),
         "body_mode": std::env::var("MOB_TICK_BENCH_BODIES").ok(),
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },

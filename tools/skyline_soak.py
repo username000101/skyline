@@ -18,13 +18,13 @@ def check(raw, ticks, repeats, audit, reference):
         path = row["trajectory"]
         bench.require(len(path) == (ticks if audit else 0)
                       and len(row["tick_samples_ns"]) == ticks, "Incomplete tick series")
-        state = (row["hash"], row["entities"], path)
+        state = (row["hash"], row["entities"], path, row.get("contacts"), row.get("factory"))
         if reference is None:
             reference = state
         if state != reference:
             for tick, (a, b) in enumerate(zip(reference[2], path, strict=True), 1):
                 bench.require(a == b, f"Trajectory diverged on tick {tick}: {a} vs {b}")
-            raise ValueError("Final state diverged")
+            raise ValueError("Final state or cross-chunk activity diverged")
     return reference
 
 
@@ -55,7 +55,8 @@ def main():
         report = dict(metadata, ordered=ordered, workers=workers, raw=raw)
         (args.output / f"{name}.json").write_text(json.dumps(report), encoding="utf-8")
         reference = check(raw, args.ticks, args.repeats, args.audit, reference)
-        print(name, reference[0], flush=True)
+        print(name, reference[0], "terrain moves",
+              [r["terrain_moves"] for r in raw["repeats_detail"]], flush=True)
         if not args.audit:
             samples = [s for row in raw["repeats_detail"] for s in row["tick_samples_ns"]]
             stats = bench.tick_stats(samples)
