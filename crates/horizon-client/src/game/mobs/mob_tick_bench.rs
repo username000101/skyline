@@ -524,6 +524,47 @@ fn state_digest(game: &Game<'_>) -> (String, usize) {
     (format!("{:016x}", hasher.finish()), count)
 }
 
+/// Optional diagnostics are separate from timing samples. Keep one fingerprint
+/// per slot of the first repeat, so a mismatch reports the first affected mob.
+/// The ordered digest is stronger than the original sorted, rounded end state.
+#[derive(Default)]
+struct Audit {
+    reference: Vec<Vec<u64>>,
+    first_difference: Option<usize>,
+}
+
+impl Audit {
+    fn check(&mut self, game: &Game<'_>, repeat: usize, tick: usize) -> u64 {
+        let row: Vec<_> = game.mobs.iter().map(|m| {
+            let mut h = DefaultHasher::new();
+            m.id.hash(&mut h);
+            m.kind.id.hash(&mut h);
+            for v in [m.position, m.velocity] {
+                [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()].hash(&mut h);
+            }
+            m.health.to_bits().hash(&mut h);
+            m.on_ground.hash(&mut h);
+            h.finish()
+        }).collect();
+        let mut h = DefaultHasher::new();
+        row.hash(&mut h);
+        if repeat == 0 {
+            self.reference.push(row);
+        } else if self.first_difference.is_none() && self.reference[tick] != row {
+            let first = &self.reference[tick];
+            let slot = row.iter().zip(first).position(|(a, b)| a != b)
+                .unwrap_or(row.len().min(first.len()));
+            self.first_difference = Some(tick + 1);
+            if let Some(m) = game.mobs.get(slot) {
+                eprintln!("repeat {repeat} tick {}: slot {slot} id {} {} differs", tick + 1, m.id, m.kind.id);
+            } else {
+                eprintln!("repeat {repeat} tick {}: missing slot {slot}", tick + 1);
+            }
+        }
+        h.finish()
+    }
+}
+
 fn median(values: &mut [f64]) -> f64 {
     values.sort_unstable_by(f64::total_cmp);
     let high = values.len() / 2;
@@ -550,6 +591,20 @@ fn phase_stats(samples: &[f64]) -> Value {
 /// `config.ticks` ticks, each from the identical seeded fixture state.
 #[doc(hidden)]
 pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
+    // Only the harness owns this thread-local scope. Production randoms
+    // and the process-wide uniquifier are untouched. Keep a diagnostic
+    // control for reproducing historical cross-repeat drift.
+    let audit = std::env::var("MOB_TICK_BENCH_AUDIT").ok();
+    if audit.as_deref() == Some("legacy") {
+        run_fixture(config, true, true)
+    } else {
+        horizon_client::random_source::repeat_seeds(config.seed, || {
+            run_fixture(config, audit.is_some(), false)
+        })
+    }
+}
+
+fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<BenchOutcome, String> {
     use mod_api::Authority;
 
     if config.mobs == 0 || config.ticks == 0 || config.repeats == 0 {
@@ -664,7 +719,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     // `MOB_TICK_BENCH_TRACE=1` prints the state hash every 10 ticks of every
     // repeat, for finding where two repeats first part company.
     let trace = std::env::var_os("MOB_TICK_BENCH_TRACE").is_some();
-    for repeat in 0..config.repeats {
+    let mut audit = auditing.then(Audit::default);
+    let mut run_repeat = |repeat: usize| -> Result<(), String> {
+        let mut trajectory = Vec::new();
         reset_fixture(&mut game, config, &placements)?;
         #[cfg(feature = "mob-turn-profile")]
         drop(horizon_client::mobs::turn_profile::take());
@@ -703,6 +760,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             sample[0] = tick_start.elapsed().as_nanos() as u64;
             #[cfg(feature = "mob-turn-profile")]
             details.push(horizon_client::mobs::turn_profile::detail::finish());
+            if let Some(check) = &mut audit {
+                trajectory.push(format!("{:016x}", check.check(&game, repeat, tick)));
+            }
             if trace && (tick + 1) % 10 == 0 {
                 let (hash, entities) = state_digest(&game);
                 eprintln!("repeat {repeat} tick {}: entities={entities} hash={hash}", tick + 1);
@@ -732,6 +792,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         let (terrain_masks, terrain_moves) = game.creatures.tick_grid.terrain_stats();
         repeat_rows.push(json!({
             "tick_samples_ns": tick_samples,
+            "trajectory": trajectory,
             "terrain_masks": terrain_masks,
             "path_counts": path_counts,
             "dispatch": dispatch,
@@ -788,7 +849,19 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
             let ns = phase_ns.get(phase).copied().unwrap_or(0.0) / config.ticks as f64;
             per_phase.get_mut(phase).unwrap().push(ns);
         }
+        Ok(())
+    };
+    for repeat in 0..config.repeats {
+        if legacy {
+            run_repeat(repeat)?;
+        } else {
+            // Entity drops and other newly created random sources also
+            // need to restart, independently of warmup and repeat number.
+            horizon_client::random_source::repeat_seeds(config.seed, || run_repeat(repeat))?;
+        }
     }
+    let first_difference = audit.and_then(|a| a.first_difference);
+    deterministic &= first_difference.is_none();
     horizon_client::spans::enable(false);
     let _ = horizon_client::spans::take_raw();
 
@@ -798,6 +871,9 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     }
     let report = json!({
         "benchmark": "mob_tick_bench",
+        "repeat_seeds": !legacy,
+        "audit": auditing,
+        "first_difference": first_difference,
         "tick_columns": TICK_COLUMNS,
         "indexed_hits": game.creatures.indexed_hits,
         "scheduler": game.creatures.scheduler_mode,

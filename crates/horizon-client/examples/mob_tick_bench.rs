@@ -12,10 +12,9 @@
 //!
 //! Flags: `--resources DIR` (or a positional DIR, or `$HORIZON_TEST_RESOURCES`),
 //! `--mobs N` (1500), `--ticks N` (80), `--repeats N` (15), `--seed N` (1234),
-//! The default tick count stays below the first repeat-divergence window
-//! (ticks 91-100 at the default seed, traced with `MOB_TICK_BENCH_TRACE=1`):
-//! runs asking for more ticks may legitimately exit 2 until that carrier
-//! state is found, so they are measurements, not determinism proofs.
+//! MOB_TICK_BENCH_AUDIT=1 checks exact positions, velocities, ground flags,
+//! health and identity every tick. Use legacy to reproduce the original
+//! unscoped random streams. Audit wall times include hashing overhead.
 //! `--spawning on|off` (on), `--warmup N` (20), `--json [PATH]`,
 //! `--work-dir DIR`. Exit code 2 when the repeats do not end identical.
 use horizon_client::mob_tick_bench::{BenchConfig, run};
