@@ -67,6 +67,7 @@ pub(super) struct Scheduler {
     trial: Option<Trial>,
     wasted: usize,
     missed_bodies: usize,
+    busy_ticks: u32,
 }
 
 struct Trial {
@@ -140,6 +141,9 @@ impl Scheduler {
         body_hits: usize,
     ) {
         let cost = elapsed_ns as f64 / count.max(1) as f64;
+        // A quiet ordered level has no reason to spend time testing the
+        // grid. Track pressure even while waiting to retry or in a trial.
+        self.busy_ticks = (self.busy_ticks << 1) | u32::from(elapsed_ns >= 25_000_000);
         if let Some(t) = &mut self.trial {
             if let Some(accept) = t.record(cost) {
                 if accept {
@@ -177,6 +181,11 @@ impl Scheduler {
         if self.remaining != 0 {
             return;
         }
+        // Require at least six half-budget passes in the last 24.
+        // Re-evaluate each tick so a stationary population can get busy.
+        if self.current == Plan::Ordered && (self.busy_ticks & 0x00ff_ffff).count_ones() < 6 {
+            return;
+        }
         let higher = self.current.higher(self.lanes);
         let candidate = if self.current == Plan::Ordered || (self.up && higher != self.current) {
             higher
@@ -196,6 +205,26 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quiet_population_waits_for_sustained_pressure_before_testing_the_grid() {
+        let mut scheduler = Scheduler::default();
+        for i in 0..300 {
+            assert_eq!(scheduler.choose(2400, 8), Plan::Ordered);
+            scheduler.observe(
+                2400,
+                if i % 20 == 0 { 60_000_000 } else { 18_000_000 },
+                (0, 0),
+                0,
+            );
+        }
+        let mut shared = false;
+        for _ in 0..24 {
+            shared |= scheduler.choose(2400, 8) == Plan::Starts;
+            scheduler.observe(2400, 31_000_000, (0, 0), 0);
+        }
+        assert!(shared);
+    }
 
     #[test]
     fn keeps_a_measured_win_then_rechecks_when_the_same_population_changes_work() {
