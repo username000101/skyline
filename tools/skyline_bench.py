@@ -93,10 +93,14 @@ def isolated(root, workers):
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
              serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None,
-             indexed_hits=False, scheduler=None):
+             indexed_hits=False, scheduler=None, ticks=80, repeats=5, audit=False, ordered=False):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
+        if ordered:
+            env["HORIZON_SERIAL_TICK"] = "all"
+        if audit:
+            env["MOB_TICK_BENCH_AUDIT"] = "1"
         if descent:
             env["MOB_TICK_BENCH_DESCENT"] = descent
         if serial_grid:
@@ -115,7 +119,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_INDEXED_HITS"] = "1"
 
         def invoke(*args):
-            return command(exe, *args, cwd=root, env=env, timeout=900)
+            return command(exe, *args, cwd=root, env=env, timeout=max(900, ticks * repeats))
 
         if suite == "scaling":
             return json.loads(invoke())
@@ -124,8 +128,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
         if suite == "mobs":
             extra = ["--scene", scene] if scene != "flat" else []
             invoke("--resources", resources, "--work-dir", root / "world",
-                   "--seed", "1234", "--mobs", str(population), "--ticks", "80",
-                   "--warmup", "20", "--spawning", "off", "--repeats", "5",
+                   "--seed", "1234", "--mobs", str(population), "--ticks", str(ticks),
+                   "--warmup", "20", "--spawning", "off", "--repeats", str(repeats),
                    "--json", root / "mobs.json", *extra)
             raw = json.loads((root / "mobs.json").read_text(encoding="utf-8"))
             require(raw["mobs"] == population, "Unexpected mob population")

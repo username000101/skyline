@@ -6,6 +6,17 @@ import tempfile
 import unittest
 
 from tools import skyline_bench as bench
+from tools import skyline_soak
+
+
+class SoakTests(unittest.TestCase):
+    def test_detects_transient_divergence_even_if_final_states_match(self):
+        row = dict(hash="same", entities=1, trajectory=["a", "b", "c"], tick_samples_ns=[[1]] * 3)
+        raw = dict(repeat_seeds=True, deterministic=True, audit=True, repeats_detail=[row, row])
+        reference = skyline_soak.check(raw, 3, 2, True, None)
+        raw["repeats_detail"] = [dict(row, trajectory=["a", "d", "c"])] * 2
+        with self.assertRaisesRegex(ValueError, "tick 2"):
+            skyline_soak.check(raw, 3, 2, True, reference)
 
 
 def series(suite, records):
