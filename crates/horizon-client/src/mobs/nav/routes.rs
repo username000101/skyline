@@ -130,12 +130,13 @@ impl PathInputs<'_> {
         // Raw writes are only a prediction. The server still tests collision
         // changes, including writes made while the tick is in progress.
         let changed = || {
-            !nav.is_done()
-                && self
-                    .writes
-                    .iter()
-                    .take(512)
-                    .any(|&((x, y, z), _, _)| m.should_recompute_path([x, y, z]))
+            !self.writes.is_empty()
+                && m.recompute_area().is_some_and(|area| {
+                    self.writes
+                        .iter()
+                        .take(512)
+                        .any(|&((x, y, z), _, _)| area.contains([x, y, z]))
+                })
         };
         (nav.pending_recompute || nav.delayed_recompute || nearby_write.unwrap_or_else(changed))
             .then_some(Destination::Refresh(goal))
@@ -171,11 +172,16 @@ impl PathChanges<'_> {
     }
 
     pub fn apply(&self, slot: usize, m: &mut Mob) -> bool {
-        if m.ai.nav.is_done() {
+        // The route area is invariant throughout this read-only scan. In
+        // particular a delayed refresh rejects *every* block immediately.
+        if self.live.is_empty() {
             return false;
         }
+        let Some(current) = m.recompute_area() else {
+            return false;
+        };
         if let Some(&Some((area, changed))) = self.checks.get(slot)
-            && m.recompute_area() == Some(area)
+            && current == area
         {
             if self.verify {
                 assert_eq!(
@@ -190,7 +196,9 @@ impl PathChanges<'_> {
             }
             return true;
         }
-        crate::mobs::blocks_changed(m, self.live);
+        if self.live.iter().any(|&p| current.contains(p)) {
+            m.queue_path_recompute();
+        }
         false
     }
 }
@@ -469,10 +477,12 @@ impl SeenGrid {
         if serial {
             routes.requests.iter_mut().for_each(solve);
         } else {
+            // Search costs vary by destination. Keep enough stealable
+            // work even for the common 32–127 request batches.
             routes
                 .requests
                 .par_iter_mut()
-                .with_min_len(8)
+                .with_min_len(2)
                 .for_each(solve);
         }
         #[cfg(feature = "mob-sweeps")]
@@ -529,6 +539,14 @@ mod tests {
             prepare(&mut grid, &m);
             assert!(!grid.bind_path_changes(&[]).apply(0, &mut m));
             assert!(!m.ai.nav.pending_recompute);
+            prepare(&mut grid, &m);
+            m.ai.nav.delayed_recompute = true;
+            assert!(!grid.bind_path_changes(&edits).apply(0, &mut m));
+            assert!(!m.ai.nav.pending_recompute);
+            m.ai.nav.delayed_recompute = false;
+            assert!(!grid.bind_path_changes(&edits).apply(0, &mut m));
+            assert!(m.ai.nav.pending_recompute);
+            m.ai.nav.pending_recompute = false;
             prepare(&mut grid, &m);
             m.position.x -= 2.0; // center now exactly two blocks away
             assert!(!grid.bind_path_changes(&edits).apply(0, &mut m));
