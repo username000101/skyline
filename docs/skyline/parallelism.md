@@ -98,6 +98,12 @@ collision changes and the same route midpoint and radius at the mob's
 turn. A mismatch falls back to the ordered scan. Verification repeats
 that scan for both positive and negative decisions.
 
+The [revised scheduler](nav-3d3b9a0.md) defers one downward trial
+from Pursuits or Starts by 103 ticks when six of the last eight passes
+each took at least 25 ms and used at least 75% of 32 or more requests.
+The next probe remains mandatory under sustained load. Wasted-work
+backoff and independent terrain and contact trials still apply.
+
 [Melee planning](melee-ae6e508.md) also handles a running pursuit when
 its timer is at most one, including reduced selector turns. A player
 position on the snapshot is only a prediction. Target selection,

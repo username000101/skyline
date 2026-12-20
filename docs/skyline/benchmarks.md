@@ -38,6 +38,11 @@ The first worker count runs two additional fixed configurations with
 pair planning and filtered paths enabled. The runner compares request
 and hit counts on each tick and reports reused invalidation decisions.
 Add `--audit` to recheck those decisions against the live linear scan.
+Use `--split-nav` to include requests alone and checks alone. Each
+`nav_phases` row records prediction, request construction and parallel
+search wall time in ns, then the candidate count before truncation.
+The [paired comparison](nav-3d3b9a0.md) uses the first 355 ticks of
+each repeat, including ticks without work.
 
 ## Collect and compare
 

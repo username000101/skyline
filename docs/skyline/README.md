@@ -46,8 +46,9 @@ opposing factory traffic. The older 64-slot sweep mask remains experimental.
 [Final pushes and tick tails](pushes-df01630.md) cover early contact
 planning on dense levels and per-target impulse application.
 [Navigation batches](nav-b055ac0.md) improved mean convoy time mainly
-after tick 355. Next isolate request preparation from invalidation reuse
-and profile the first 355 ticks separately before tuning admission.
+after tick 355. [Separate request and route measurements](nav-3d3b9a0.md)
+cover the revised fallback, search splitting and scheduler probes.
+Investigate the intermittent creature-loop slowdown on ticks 157–230.
 Validate real worlds and other CPUs before widening dispatch.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
