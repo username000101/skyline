@@ -72,6 +72,8 @@ pub(super) struct Scheduler {
     wasted: usize,
     missed_bodies: usize,
     busy_ticks: u32,
+    useful_paths: u8,
+    deferred_probe: bool,
 }
 
 struct Trial {
@@ -172,6 +174,10 @@ impl Scheduler {
         // A quiet ordered level has no reason to spend time testing the
         // grid. Track pressure even while waiting to retry or in a trial.
         self.busy_ticks = (self.busy_ticks << 1) | u32::from(elapsed_ns >= 25_000_000);
+        // Count only large, busy passes where the live AI actually used
+        // at least three quarters of prepared paths. Idle ticks age out.
+        let useful = elapsed_ns >= 25_000_000 && planned >= 32 && used >= planned - planned / 4;
+        self.useful_paths = (self.useful_paths << 1) | u8::from(useful);
         for (trial, enabled) in [
             (&mut self.terrain_trial, &mut self.terrain),
             (&mut self.pair_trial, &mut self.pairs),
@@ -223,6 +229,8 @@ impl Scheduler {
                 self.pairs = false;
             }
             self.missed_bodies = 0;
+            self.deferred_probe = false;
+            self.useful_paths = 0;
             self.remaining = SETTLE;
             self.up = true;
             self.wasted = 0;
@@ -258,6 +266,19 @@ impl Scheduler {
         } else {
             self.current.lower()
         };
+        // Dropping pursuit retries or all ground searches during a burst
+        // moves work back to the ordered turn. Skip at most one probe.
+        // Leave body, terrain and contact comparisons independently eligible.
+        if !self.deferred_probe
+            && matches!(self.current, Plan::Pursuits | Plan::Starts)
+            && candidate == self.current.lower()
+            && self.useful_paths.count_ones() >= 6
+        {
+            self.deferred_probe = true;
+            self.remaining = RECHECK;
+            return;
+        }
+        self.deferred_probe = false;
         self.up = candidate == self.current.lower();
         self.trial = Some(Trial::new(candidate));
     }
@@ -363,6 +384,41 @@ mod tests {
             scheduler.observe(3000, ns, (0, 0), 0);
         }
         assert_eq!(scheduler.choose(3000, 4), Plan::Ordered);
+    }
+
+    #[test]
+    fn a_path_burst_defers_one_demotion_but_still_tests_a_cheaper_plan() {
+        let mut scheduler = Scheduler::default();
+        for _ in 0..60 {
+            assert_eq!(scheduler.choose(6000, 8), Plan::Pursuits);
+            scheduler.observe(6000, 44_000_000, (80, 72), 6000);
+        }
+        for _ in 0..100 {
+            let plan = scheduler.choose(6000, 8);
+            let ns = if plan == Plan::Bodies {
+                30_000_000
+            } else {
+                44_000_000
+            };
+            scheduler.observe(6000, ns, (80, 72), 6000);
+        }
+        assert_eq!(scheduler.choose(6000, 8), Plan::Bodies);
+    }
+
+    #[test]
+    fn a_burst_ending_before_the_trial_does_not_block_demotion() {
+        let mut scheduler = Scheduler::default();
+        for i in 0..50 {
+            let plan = scheduler.choose(6000, 8);
+            let ns = if plan == Plan::Bodies {
+                30_000_000
+            } else {
+                44_000_000
+            };
+            let paths = if i < 16 { (80, 72) } else { (0, 0) };
+            scheduler.observe(6000, ns, paths, 6000);
+        }
+        assert_eq!(scheduler.choose(6000, 8), Plan::Bodies);
     }
 
     #[test]
