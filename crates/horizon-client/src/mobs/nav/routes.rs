@@ -197,6 +197,8 @@ impl PathChanges<'_> {
 
 #[derive(Default)]
 pub(crate) struct Routes {
+    #[cfg(feature = "mob-sweeps")]
+    phases: [u64; 4],
     writes: Vec<[i32; 3]>,
     checks: Vec<Check>,
     requests: Vec<Request>,
@@ -208,6 +210,10 @@ pub(crate) struct Routes {
 
 impl Routes {
     pub(crate) fn clear(&mut self) {
+        #[cfg(feature = "mob-sweeps")]
+        {
+            self.phases = [0; 4];
+        }
         self.writes.clear();
         self.checks.clear();
         self.requests.clear();
@@ -268,6 +274,11 @@ impl SeenGrid {
         )
     }
 
+    #[cfg(feature = "mob-sweeps")]
+    pub fn navigation_phases(&self) -> [u64; 4] {
+        self.routes.phases
+    }
+
     pub fn path_stats(&self) -> (usize, usize) {
         (
             self.routes.requests.len(),
@@ -287,7 +298,7 @@ impl SeenGrid {
         for (i, row) in rows.iter().enumerate() {
             index.entry(row.id).or_insert(i as u32);
         }
-        self.prepare_indexed_paths(mobs, rows, &index, input, mode, true);
+        self.prepare_indexed_paths(mobs, rows, &index, input, mode, (true, true));
     }
 
     pub fn prepare_indexed_paths(
@@ -297,7 +308,7 @@ impl SeenGrid {
         index: &FxHashMap<u32, u32>,
         input: PathInputs<'_>,
         mode: PathMode,
-        batch: bool,
+        (requests, checks): (bool, bool),
     ) {
         let position = |who| match who {
             Who::Player => input.player,
@@ -323,8 +334,10 @@ impl SeenGrid {
         );
         let (melee, refresh) = mode.scope();
         let predict = |m: &Mob| input.predict(m, mode, &position, None);
+        #[cfg(feature = "mob-sweeps")]
+        let start = std::time::Instant::now();
         let candidates: Vec<_> =
-            if batch && refresh && !serial && (32..=512).contains(&input.writes.len()) {
+            if checks && refresh && !serial && (32..=512).contains(&input.writes.len()) {
                 routes
                     .writes
                     .extend(input.writes.iter().map(|&((x, y, z), _, _)| [x, y, z]));
@@ -358,6 +371,11 @@ impl SeenGrid {
                     .take(1024)
                     .collect()
             };
+        #[cfg(feature = "mob-sweeps")]
+        {
+            routes.phases[0] = start.elapsed().as_nanos() as u64;
+            routes.phases[3] = candidates.len() as u64;
+        }
         if candidates.len() < 32 {
             return;
         }
@@ -407,7 +425,9 @@ impl SeenGrid {
         // are rejected. Only the identity table needs a serial writer.
         let mut candidates = candidates;
         candidates.truncate(1024);
-        if batch && !serial && candidates.len() >= 128 {
+        #[cfg(feature = "mob-sweeps")]
+        let start = std::time::Instant::now();
+        if requests && !serial && candidates.len() >= 128 {
             routes.requests.par_extend(
                 candidates
                     .into_par_iter()
@@ -418,6 +438,10 @@ impl SeenGrid {
             routes
                 .requests
                 .extend(candidates.into_iter().filter_map(request));
+        }
+        #[cfg(feature = "mob-sweeps")]
+        {
+            routes.phases[1] = start.elapsed().as_nanos() as u64;
         }
         for (slot, r) in routes.requests.iter().enumerate() {
             routes.slots.insert(r.id, slot);
@@ -440,6 +464,8 @@ impl SeenGrid {
                 .horizontal_step_cost(r.horizontal)
                 .find(&[r.goal], r.limit, 0, r.budget);
         };
+        #[cfg(feature = "mob-sweeps")]
+        let start = std::time::Instant::now();
         if serial {
             routes.requests.iter_mut().for_each(solve);
         } else {
@@ -448,6 +474,10 @@ impl SeenGrid {
                 .par_iter_mut()
                 .with_min_len(8)
                 .for_each(solve);
+        }
+        #[cfg(feature = "mob-sweeps")]
+        {
+            routes.phases[2] = start.elapsed().as_nanos() as u64;
         }
     }
 }

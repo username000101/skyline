@@ -263,6 +263,8 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) legacy_nav: bool,
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) nav_only: Option<&'static str>,
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) nav_reused: usize,
     #[cfg(feature = "mob-tick-bench")]
     pub(super) last_dispatch: &'static str,
@@ -1518,9 +1520,12 @@ impl Game<'_> {
         #[cfg(feature = "mob-tick-bench")]
         let sweeps = self.creatures.parallel_sweeps;
         #[cfg(feature = "mob-tick-bench")]
-        let batch = !self.creatures.legacy_nav;
+        let batch = (
+            !self.creatures.legacy_nav && self.creatures.nav_only != Some("checks"),
+            !self.creatures.legacy_nav && self.creatures.nav_only != Some("requests"),
+        );
         #[cfg(not(feature = "mob-tick-bench"))]
-        let batch = true;
+        let batch = (true, true);
         #[cfg(feature = "mob-tick-bench")]
         let force_pairs = self.creatures.pair_override == Some(true);
         #[cfg(not(feature = "mob-tick-bench"))]

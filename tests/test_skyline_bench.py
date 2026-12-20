@@ -10,6 +10,15 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_nav_profile_cuts_each_repeat_separately_and_counts_large_batches(self):
+        rows = [dict(tick_samples_ns=[[1], [1]], nav_phases=[[n, 500, 3000, c], [9000]*4])
+                for n, c in [(1000, 127), (3000, 128)]]
+        self.assertEqual(skyline_soak.navigation_profile(rows, 1),
+                         dict(prediction_us=2, requests_us=0.5, search_us=3, large=1, ticks=2))
+        rows[1]["nav_phases"].pop()
+        with self.assertRaisesRegex(ValueError, "navigation phases"):
+            skyline_soak.navigation_profile(rows)
+
     def test_nav_comparison_catches_moved_searches_with_equal_totals(self):
         control = dict(nav_reused=[0, 0], path_counts=[[32, 30], [0, 0]], tick_samples_ns=[[1], [1]])
         trial = dict(control, nav_reused=[8, 3])

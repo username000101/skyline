@@ -94,7 +94,7 @@ def isolated(root, workers):
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
              serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None,
              indexed_hits=False, scheduler=None, ticks=80, repeats=5, audit=False, ordered=False,
-             convoy=False, pairs=None, serial_pushes=False, legacy_nav=False):
+             convoy=False, pairs=None, serial_pushes=False, legacy_nav=False, nav_only=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -106,6 +106,9 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_CONVOY"] = "1"
         if serial_pushes:
             env["MOB_TICK_BENCH_SERIAL_PUSHES"] = "1"
+        if nav_only:
+            require(not legacy_nav and nav_only in ("requests", "checks"), "Invalid navigation job")
+            env["MOB_TICK_BENCH_NAV_ONLY"] = nav_only
         if legacy_nav:
             env["MOB_TICK_BENCH_LEGACY_NAV"] = "1"
         if pairs is not None:
@@ -153,6 +156,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             require(raw.get("convoy", False) is convoy and raw.get("pair_override") is pairs,
                     "Requested contact workload unavailable")
             require(raw.get("serial_pushes", False) is serial_pushes, "Requested push mode unavailable")
+            require(raw.get("nav_only") == nav_only, "Requested navigation job unavailable")
             require(raw.get("legacy_nav", False) is legacy_nav, "Requested navigation mode unavailable")
             require(raw.get("indexed_hits", False) is indexed_hits, "Requested combat mode unavailable")
             return raw

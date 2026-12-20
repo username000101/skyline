@@ -47,6 +47,19 @@ def check(raw, ticks, repeats, audit, reference):
     return reference
 
 
+def navigation_profile(rows, limit=355):
+    samples = []
+    for row in rows:
+        phases = row["nav_phases"]
+        bench.require(len(phases) == len(row["tick_samples_ns"]) and all(
+            len(p) == 4 and all(type(n) is int and n >= 0 for n in p) for p in phases
+        ), "Invalid navigation phases")
+        samples.extend(phases[:limit])
+    return dict(zip(("prediction_us", "requests_us", "search_us"),
+                    (statistics.mean(p[i] for p in samples) / 1000 for i in range(3))),
+                large=sum(p[3] >= 128 for p in samples), ticks=len(samples))
+
+
 def check_navigation(control, candidate):
     reused = 0
     for before, after in zip(control, candidate, strict=True):
@@ -102,6 +115,8 @@ def main():
                         help="Also compare forced pair planning on the first worker count")
     parser.add_argument("--compare-pushes", action="store_true",
                         help="Hold pair planning on and compare ordered and parallel final pushes")
+    parser.add_argument("--split-nav", action="store_true",
+                        help="Also isolate request preparation and route checks")
     parser.add_argument("--compare-nav", action="store_true",
                         help="Compare ground request preparation and block-change checks with fixed jobs")
     parser.add_argument("--scene", choices=["factory", "contacts", "flat"], default="factory")
@@ -110,6 +125,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--workers", type=int, nargs="+", default=[8])
     args = parser.parse_args()
+    if args.split_nav:
+        args.compare_nav = True
     if args.convoy and args.scene != "factory":
         parser.error("--convoy requires factory")
     if (args.compare_pairs or args.compare_pushes or args.compare_nav) and (
@@ -133,13 +150,16 @@ def main():
         if args.compare_pushes:
             runs.append(("serial-pushes", args.workers[0], True))
         runs.append(("pairs", args.workers[0], True))
+    nav_modes = ["legacy-nav", "batch-nav"]
+    if args.split_nav:
+        nav_modes[1:1] = ["requests", "checks"]
     if args.compare_nav:
-        runs.extend((mode, args.workers[0], True) for mode in ("legacy-nav", "batch-nav"))
+        runs.extend((mode, args.workers[0], True) for mode in nav_modes)
     runs.extend(("verify" if args.audit else "adaptive", n, None) for n in args.workers)
     for mode, workers, pairs in runs:
         ordered = mode == "ordered"
         scheduler = None if ordered or pairs is not None else mode
-        nav_arm = mode in ("legacy-nav", "batch-nav")
+        nav_arm = mode in nav_modes
         if args.audit and not ordered and not nav_arm:
             scheduler = "verify"
         name = f"{mode}-{workers}"
@@ -148,15 +168,19 @@ def main():
                              audit=args.audit, ordered=ordered, serial_grid=ordered,
                              indexed_hits=True, scheduler=scheduler, convoy=args.convoy, pairs=pairs,
                              serial_pushes=mode == "serial-pushes", legacy_nav=mode == "legacy-nav",
+                             nav_only=mode if mode in ("requests", "checks") else None,
                              paths=("filtered-verify" if args.audit else "filtered") if nav_arm else None)
         report = dict(metadata, ordered=ordered, workers=workers, raw=raw)
         (args.output / f"{name}.json").write_text(json.dumps(report), encoding="utf-8")
         reference = check(raw, args.ticks, args.repeats, args.audit, reference)
         if mode == "legacy-nav":
             nav_control = raw["repeats_detail"]
-        if mode == "batch-nav":
+        if nav_arm and mode != "legacy-nav":
             reused = check_navigation(nav_control, raw["repeats_detail"])
+            bench.require(mode != "requests" or not reused, "Unexpected route reuse")
             print("Reused navigation checks", reused, flush=True)
+        if nav_arm and not args.audit:
+            print("First up to 355 ticks", navigation_profile(raw["repeats_detail"]), flush=True)
         pushes = [p for row in raw["repeats_detail"] for p in row["final_pushes"]]
         shared = sum(active for _, active in pushes)
         if mode == "pairs" and args.compare_pushes:
