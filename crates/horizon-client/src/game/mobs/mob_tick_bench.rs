@@ -379,6 +379,7 @@ fn reset_fixture(
     game.dropped.clear();
     game.orbs.clear();
     game.creatures = Default::default();
+    game.creatures.legacy_nav = std::env::var_os("MOB_TICK_BENCH_LEGACY_NAV").is_some();
     game.creatures.serial_pushes = std::env::var_os("MOB_TICK_BENCH_SERIAL_PUSHES").is_some();
     game.creatures.pair_override = match std::env::var("MOB_TICK_BENCH_PAIRS").as_deref() {
         Ok("on") => Some(true),
@@ -755,6 +756,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         let mut turns = Vec::with_capacity(config.ticks);
         let mut dispatch = Vec::new();
         let mut path_counts = Vec::with_capacity(config.ticks);
+        let mut nav_reused = Vec::with_capacity(config.ticks);
         #[cfg(feature = "mob-turn-profile")]
         let mut details = Vec::with_capacity(config.ticks);
         let mut tick_samples = Vec::with_capacity(config.ticks);
@@ -805,6 +807,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             tick_samples.push(sample);
             pushes.push(game.creatures.push_sample);
             path_counts.push(game.creatures.tick_grid.path_stats());
+            nav_reused.push(game.creatures.nav_reused);
             if game.creatures.scheduler_mode.is_some() {
                 dispatch.push(game.creatures.last_dispatch);
             }
@@ -825,6 +828,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             "trajectory": trajectory,
             "terrain_masks": terrain_masks,
             "path_counts": path_counts,
+            "nav_reused": nav_reused,
             "dispatch": dispatch,
             "combat_lookups": game.creatures.combat_lookups.load(std::sync::atomic::Ordering::Relaxed),
             "body_hits": game.creatures.tick_grid.body_hits(),
@@ -917,6 +921,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         "scheduled_terrain": matches!(game.creatures.scheduler_mode, Some("adaptive" | "verify"))
             && game.creatures.terrain_motion.is_none(),
         "path_mode": std::env::var("MOB_TICK_BENCH_PATHS").ok(),
+        "legacy_nav": game.creatures.legacy_nav,
         "body_mode": std::env::var("MOB_TICK_BENCH_BODIES").ok(),
         "scene": if config.factory { "factory" } else if config.contacts { "contacts" } else { "flat" },
         "serial_collision_grid": game.creatures.serial_collision_grid,

@@ -261,6 +261,10 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) push_sample: (u64, bool),
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) legacy_nav: bool,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) nav_reused: usize,
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) last_dispatch: &'static str,
     pub projectiles: horizon_client::join_seq::JoinList<Projectile, false>,
     /// The entities a family tells the mods ticked, kept between ticks
@@ -1514,6 +1518,10 @@ impl Game<'_> {
         #[cfg(feature = "mob-tick-bench")]
         let sweeps = self.creatures.parallel_sweeps;
         #[cfg(feature = "mob-tick-bench")]
+        let batch = !self.creatures.legacy_nav;
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let batch = true;
+        #[cfg(feature = "mob-tick-bench")]
         let force_pairs = self.creatures.pair_override == Some(true);
         #[cfg(not(feature = "mob-tick-bench"))]
         let force_pairs = false;
@@ -1594,7 +1602,7 @@ impl Game<'_> {
                                 grid.prepare_bodies(mobs, environment, mode);
                             }
                             if let Some((mode, inputs)) = paths {
-                                grid.prepare_indexed_paths(mobs, rows, &index, inputs, mode);
+                                grid.prepare_indexed_paths(mobs, rows, &index, inputs, mode, batch);
                             }
                         }
                     },

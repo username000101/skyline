@@ -9,7 +9,33 @@ use horizon_core::geometry::Vec3;
 
 mod routes;
 pub(crate) use routes::Routes;
-pub use routes::{PathInputs, PathMode};
+pub use routes::{PathChanges, PathInputs, PathMode};
+
+/// All inputs to PathNavigation.shouldRecomputePath after the path
+/// and cooldown guards. A changed path with the same area is equivalent.
+#[derive(Clone, Copy, PartialEq)]
+struct RecomputeArea {
+    middle: Vec3,
+    radius: f64,
+}
+
+impl RecomputeArea {
+    fn contains(self, pos: [i32; 3]) -> bool {
+        super::doors::closer_to_center(pos, self.middle, self.radius)
+    }
+
+    fn intersects_sorted(self, changes: &[[i32; 3]]) -> bool {
+        // Only narrow the search. Keep the exact strict 3D test for
+        // the survivors, including fractional and negative coordinates.
+        let min = self.middle.x - self.radius - 1.0;
+        let max = self.middle.x + self.radius + 1.0;
+        let start = changes.partition_point(|p| f64::from(p[0]) < min);
+        changes[start..]
+            .iter()
+            .take_while(|p| f64::from(p[0]) <= max)
+            .any(|&p| self.contains(p))
+    }
+}
 
 enum FoundPath {
     None,
@@ -659,22 +685,26 @@ impl Mob {
     /// `PathNavigation.shouldRecomputePath`: a block changed at `pos` near the
     /// middle of what is left of the path.
     pub fn should_recompute_path(&self, pos: [i32; 3]) -> bool {
+        self.recompute_area().is_some_and(|area| area.contains(pos))
+    }
+
+    fn recompute_area(&self) -> Option<RecomputeArea> {
         let nav = &self.ai.nav;
         if nav.delayed_recompute {
-            return false;
+            return None;
         }
-        let Some(path) = nav.path.as_ref().filter(|p| !p.is_done()) else {
-            return false;
-        };
-        let Some(end) = path.nodes.last() else {
-            return false;
-        };
+        let path = nav.path.as_ref().filter(|p| !p.is_done())?;
+        let end = path.nodes.last()?;
+        let at = self.navigation_position();
         let middle = Vec3::new(
-            (f64::from(end.x) + self.navigation_position().x) / 2.0,
-            (f64::from(end.y) + self.navigation_position().y) / 2.0,
-            (f64::from(end.z) + self.navigation_position().z) / 2.0,
+            (f64::from(end.x) + at.x) / 2.0,
+            (f64::from(end.y) + at.y) / 2.0,
+            (f64::from(end.z) + at.z) / 2.0,
         );
-        super::doors::closer_to_center(pos, middle, (path.nodes.len() - path.next) as f64)
+        Some(RecomputeArea {
+            middle,
+            radius: (path.nodes.len() - path.next) as f64,
+        })
     }
     /// `ServerLevel.sendBlockUpdated` for a mob that should re-path: the
     /// recompute happens at the start of its next navigation tick.

@@ -86,6 +86,7 @@ impl PathInputs<'_> {
         m: &Mob,
         mode: PathMode,
         position: &impl Fn(Who) -> Option<Vec3>,
+        nearby_write: Option<bool>,
     ) -> Option<Destination> {
         let (melee, refresh) = mode.scope();
         let nav = &m.ai.nav;
@@ -136,12 +137,13 @@ impl PathInputs<'_> {
                     .take(512)
                     .any(|&((x, y, z), _, _)| m.should_recompute_path([x, y, z]))
         };
-        (nav.pending_recompute || nav.delayed_recompute || changed())
+        (nav.pending_recompute || nav.delayed_recompute || nearby_write.unwrap_or_else(changed))
             .then_some(Destination::Refresh(goal))
     }
 }
 
 struct Request {
+    id: u32,
     body: PathMob,
     goal: [i32; 3],
     limit: f32,
@@ -150,8 +152,53 @@ struct Request {
     path: Option<Path>,
 }
 
+type Check = Option<(RecomputeArea, bool)>;
+
+/// Bound to the exact, collision-filtered list for this turn pass.
+/// A callback that rebuilds the grid also drops outstanding predictions.
+pub struct PathChanges<'a> {
+    live: &'a [[i32; 3]],
+    checks: Vec<Check>,
+    verify: bool,
+}
+
+impl PathChanges<'_> {
+    pub fn recycle(mut self, grid: &mut SeenGrid) {
+        self.checks.clear();
+        if self.checks.capacity() > grid.routes.checks.capacity() {
+            grid.routes.checks = self.checks;
+        }
+    }
+
+    pub fn apply(&self, slot: usize, m: &mut Mob) -> bool {
+        if m.ai.nav.is_done() {
+            return false;
+        }
+        if let Some(&Some((area, changed))) = self.checks.get(slot)
+            && m.recompute_area() == Some(area)
+        {
+            if self.verify {
+                assert_eq!(
+                    changed,
+                    self.live.iter().any(|&p| m.should_recompute_path(p)),
+                    "navigation invalidation mismatch for mob {}",
+                    m.id
+                );
+            }
+            if changed {
+                m.queue_path_recompute();
+            }
+            return true;
+        }
+        crate::mobs::blocks_changed(m, self.live);
+        false
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Routes {
+    writes: Vec<[i32; 3]>,
+    checks: Vec<Check>,
     requests: Vec<Request>,
     slots: FxHashMap<u32, usize>,
     cursor: (u64, u64),
@@ -161,6 +208,8 @@ pub(crate) struct Routes {
 
 impl Routes {
     pub(crate) fn clear(&mut self) {
+        self.writes.clear();
+        self.checks.clear();
         self.requests.clear();
         self.slots.clear();
     }
@@ -195,6 +244,22 @@ impl Routes {
 }
 
 impl SeenGrid {
+    pub fn bind_path_changes<'a>(&mut self, live: &'a [[i32; 3]]) -> PathChanges<'a> {
+        // Raw writes may include unchanged collision shapes. Reject the
+        // whole batch if the server excluded or appended even one edit.
+        let routes = &mut self.routes;
+        let checks = if routes.writes == live {
+            std::mem::take(&mut routes.checks)
+        } else {
+            Vec::new()
+        };
+        PathChanges {
+            live,
+            checks,
+            verify: routes.verify,
+        }
+    }
+
     /// Observe reuse without draining the benchmark's per-tick counters.
     pub fn path_usage(&self) -> (usize, usize) {
         (
@@ -222,7 +287,7 @@ impl SeenGrid {
         for (i, row) in rows.iter().enumerate() {
             index.entry(row.id).or_insert(i as u32);
         }
-        self.prepare_indexed_paths(mobs, rows, &index, input, mode);
+        self.prepare_indexed_paths(mobs, rows, &index, input, mode, true);
     }
 
     pub fn prepare_indexed_paths(
@@ -232,6 +297,7 @@ impl SeenGrid {
         index: &FxHashMap<u32, u32>,
         input: PathInputs<'_>,
         mode: PathMode,
+        batch: bool,
     ) {
         let position = |who| match who {
             Who::Player => input.player,
@@ -256,35 +322,57 @@ impl SeenGrid {
             PathMode::Serial | PathMode::RefreshSerial | PathMode::MeleeSerial
         );
         let (melee, refresh) = mode.scope();
-        let predict = |m: &Mob| input.predict(m, mode, &position);
-        let candidates: Vec<_> = if refresh && !serial {
-            mobs.par_iter()
-                .with_min_len(256)
-                .enumerate()
-                .filter_map(|(i, m)| predict(m).map(|d| (i, d)))
-                .collect()
-        } else {
-            mobs.iter()
-                .enumerate()
-                .filter_map(|(i, m)| predict(m).map(|d| (i, d)))
-                .take(1024)
-                .collect()
-        };
+        let predict = |m: &Mob| input.predict(m, mode, &position, None);
+        let candidates: Vec<_> =
+            if batch && refresh && !serial && (32..=512).contains(&input.writes.len()) {
+                routes
+                    .writes
+                    .extend(input.writes.iter().map(|&((x, y, z), _, _)| [x, y, z]));
+                let mut sorted = routes.writes.clone();
+                sorted.sort_unstable_by_key(|p| p[0]);
+                routes.checks.resize(mobs.len(), None);
+                mobs.par_iter()
+                    .zip(routes.checks.par_iter_mut())
+                    .with_min_len(256)
+                    .enumerate()
+                    .filter_map(|(i, (m, check))| {
+                        *check = m
+                            .recompute_area()
+                            .map(|area| (area, area.intersects_sorted(&sorted)));
+                        let changed = check.is_some_and(|(_, changed)| changed);
+                        input
+                            .predict(m, mode, &position, Some(changed))
+                            .map(|d| (i, d))
+                    })
+                    .collect()
+            } else if refresh && !serial {
+                mobs.par_iter()
+                    .with_min_len(256)
+                    .enumerate()
+                    .filter_map(|(i, m)| predict(m).map(|d| (i, d)))
+                    .collect()
+            } else {
+                mobs.iter()
+                    .enumerate()
+                    .filter_map(|(i, m)| predict(m).map(|d| (i, d)))
+                    .take(1024)
+                    .collect()
+            };
         if candidates.len() < 32 {
             return;
         }
-        for (i, destination) in candidates.into_iter().take(1024) {
+        let request = |(i, destination): (usize, Destination)| {
             let m = &mobs[i];
             let nav = &m.ai.nav;
             let goal = match destination {
                 Destination::Pursue(who, running) => {
-                    let Some(p) = position(who) else { continue };
+                    let p = position(who)?;
                     let mut goal = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
                     if melee && !nav.below_surface {
                         if !input.terrain.world.loaded(goal[0], goal[2])
                             || matches!(goal[1], i32::MIN | i32::MAX)
                         {
-                            continue;
+                            return None;
                         }
                         goal = Mob::ground_goal(input.terrain, goal);
                     }
@@ -295,7 +383,7 @@ impl SeenGrid {
                         && !nav.pending_recompute
                         && !nav.delayed_recompute
                     {
-                        continue;
+                        return None;
                     }
                     goal
                 }
@@ -303,17 +391,36 @@ impl SeenGrid {
             };
             let budget = (nav.max_visited_nodes as f32 * nav.max_visited_multiplier) as i32;
             if !(1..=1024).contains(&budget) {
-                continue;
+                return None;
             }
-            routes.slots.insert(m.id, routes.requests.len());
-            routes.requests.push(Request {
+            Some(Request {
+                id: m.id,
                 body: m.path_mob(input.catalog, input.difficulty),
                 goal,
                 budget,
                 limit: m.max_path_length(),
                 horizontal: nav.horizontal_step_cost,
                 path: None,
-            });
+            })
+        };
+        // Keep the original prefix and input order even if many destinations
+        // are rejected. Only the identity table needs a serial writer.
+        let mut candidates = candidates;
+        candidates.truncate(1024);
+        if batch && !serial && candidates.len() >= 128 {
+            routes.requests.par_extend(
+                candidates
+                    .into_par_iter()
+                    .with_min_len(32)
+                    .filter_map(request),
+            );
+        } else {
+            routes
+                .requests
+                .extend(candidates.into_iter().filter_map(request));
+        }
+        for (slot, r) in routes.requests.iter().enumerate() {
+            routes.slots.insert(r.id, slot);
         }
         if matches!(
             mode,
@@ -323,7 +430,9 @@ impl SeenGrid {
                 | PathMode::StartsVerify
         ) && routes.requests.len() < 32
         {
-            routes.clear();
+            // Invalidation decisions remain useful even without an A* batch.
+            routes.requests.clear();
+            routes.slots.clear();
             return;
         }
         let solve = |r: &mut Request| {
@@ -349,6 +458,58 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn block_checks_reject_stale_edits_and_moving_paths_at_a_negative_seam() {
+        crate::mobs::world::with_test_world(&[], |w, types| {
+            let view = MobWorld {
+                game_time: 21,
+                ..w.clone()
+            };
+            let mut m = Mob::new(
+                1,
+                Arc::new(types.types["minecraft:pig"].clone()),
+                Vec3::new(-17.0, 65.0, 1.0),
+                0.0,
+            );
+            m.ai.nav.path = Some(Path {
+                nodes: [-17, -16]
+                    .map(|x| PathNode {
+                        x,
+                        y: 64,
+                        z: 0,
+                        kind: PathType::Walkable,
+                    })
+                    .to_vec(),
+                next: 0,
+                target: [-16, 64, 0],
+                dist_to_target: 0.0,
+                reached: true,
+            });
+            let writes = vec![((-16, 64, 0), 0, 1); 32];
+            let edits = [[-16, 64, 0]; 32];
+            let mut grid = SeenGrid::default();
+            let prepare = |grid: &mut SeenGrid, m: &Mob| {
+                let mut input = view.path_inputs().unwrap();
+                input.writes = &writes;
+                grid.prepare_paths(std::slice::from_ref(m), &[], input, PathMode::StartsVerify);
+            };
+            prepare(&mut grid, &m);
+            assert!(grid.bind_path_changes(&edits).apply(0, &mut m));
+            assert!(m.ai.nav.pending_recompute);
+            m.ai.nav.pending_recompute = false;
+            prepare(&mut grid, &m);
+            assert!(!grid.bind_path_changes(&[]).apply(0, &mut m));
+            assert!(!m.ai.nav.pending_recompute);
+            prepare(&mut grid, &m);
+            m.position.x -= 2.0; // center now exactly two blocks away
+            assert!(!grid.bind_path_changes(&edits).apply(0, &mut m));
+            assert!(!m.ai.nav.pending_recompute);
+            prepare(&mut grid, &m);
+            assert!(grid.bind_path_changes(&edits).apply(0, &mut m));
+            assert!(!m.ai.nav.pending_recompute);
+        });
+    }
+
+    #[test]
     fn delayed_navigation_refresh_waits_and_crosses_chunk_boundary() {
         crate::mobs::world::with_test_world(&[], |w, types| {
             let block = |name| w.registry.default_state(name).unwrap();
@@ -363,7 +524,7 @@ mod tests {
             }
             let kind = Arc::new(types.types["minecraft:pig"].clone());
             let goal = [2, 64, 1];
-            let mut mobs: Vec<_> = (1..=64)
+            let mut mobs: Vec<_> = (1..=128)
                 .map(|id| {
                     let mut m = Mob::new(id, kind.clone(), Vec3::new(-1.5, 64.0, 1.5), 0.0);
                     m.on_ground = true;

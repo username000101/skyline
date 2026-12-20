@@ -198,6 +198,8 @@ impl Game<'_> {
             }
         });
         let mut cursor = 0;
+        #[cfg(feature = "mob-tick-bench")]
+        let mut nav_reused = 0;
         let mut resuming = false;
         // An invalid removed vehicle is retried once at this rider's own
         // eligible entity tick, never from the later global positioning pass.
@@ -254,6 +256,7 @@ impl Game<'_> {
                 .with_epoch(self.native_lifecycle.epoch())
                 .with_entity_attachments(&self.entity_attachments);
                 let path_changes = horizon_client::mobs::collision_changes(&base, &path_writes);
+                let checks = grid.bind_path_changes(&path_changes);
                 // Vanilla's goals and sensors scan every player of the level
                 // (`mobs/level_players.rs`): with two players or more, each
                 // mob's tick sees all their views, built once for the pass. A
@@ -655,7 +658,11 @@ impl Game<'_> {
                         continue;
                     }
                     horizon_client::mobs::apply_mob_pushes(m, &mut pushes);
-                    horizon_client::mobs::blocks_changed(m, &path_changes);
+                    let _reused = checks.apply(slot, m);
+                    #[cfg(feature = "mob-tick-bench")]
+                    {
+                        nav_reused += usize::from(_reused);
+                    }
                     if !resuming {
                         // LivingEntity.aiStep -> EntityEquipment.tick, before movement.
                         super::super::inventory_tick::equipment_inventory_tick(
@@ -954,6 +961,7 @@ impl Game<'_> {
                         break;
                     }
                 }
+                checks.recycle(&mut grid);
             }
             if pause.is_none()
                 && retry_rider.is_none()
@@ -1164,6 +1172,10 @@ impl Game<'_> {
         }
         self.creatures.tick_keep = keep;
         self.creatures.tick_grid = grid;
+        #[cfg(feature = "mob-tick-bench")]
+        {
+            self.creatures.nav_reused = nav_reused;
+        }
         self.creatures.tick_index = index;
         self.creatures.tick_villager_slots = villager_slots;
         self.creatures.tick_solid_slots = solid_slots;
