@@ -5,6 +5,9 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
+Start with the [optimization inventory](optimizations.md) for active
+paths, fallbacks and the checks to repeat after a version change.
+
 **Status** — Phase 1 has [resource-backed baselines for mobs and chunks](baseline-e81326b.md).
 The [first spatial query experiment](grid-b9aa4e0.md) improved broad queries
 in isolation. [Parallel creature preparation](snapshot-6fff0fd.md) reduced
