@@ -7,6 +7,9 @@ many-core hosts. Keep a working single-worker path.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
+The [26.4.1 trial](version-ports.md) is a separate candidate.
+The validated baseline remains 26.3. The [mod API decision](mod-jobs.md)
+keeps ordered Horizon callbacks and adds opt-in compute to the plan.
 
 **Status** — Phase 1 has [resource-backed baselines for mobs and chunks](baseline-e81326b.md).
 The [first spatial query experiment](grid-b9aa4e0.md) improved broad queries
@@ -96,7 +99,9 @@ skipping a loaded farm's simulation.
    visible and approaching chunks, age queued work to avoid starvation, bound
    memory and discard obsolete results by generation. Budget mesh uploads against
    measured frame slack. Track time to visible terrain so deferral cannot hide stalls.
-4. **Support demanding mods.** Explore local coordinates, spatial indices and
+4. **Support demanding mods.** Preserve synchronous Horizon contracts.
+   Prototype [owner-validated compute jobs](mod-jobs.md) alongside them.
+   Explore local coordinates, spatial indices and
    reusable meshes for moving assemblies. Transform bounds into world space for
    contacts and join interacting groups when needed. Let mods declare access,
    validate it through scoped APIs and retain ordered callbacks for opaque hooks.
@@ -115,13 +120,30 @@ skipping a loaded farm's simulation.
 
 ## Roadmap and exit criteria
 
+The phases track workstreams. Simulation experiments are already in
+progress alongside measurement. Current priority order follows.
+
+1. **Port readiness.** Keep the 26.3 reference runnable while fixing
+   the 26.4.1 exporters, command representation, packet flows, registry
+   IDs and save migration in the [candidate](version-ports.md). Regenerate
+   and run parity against the target before accepting its baseline.
+2. **Revalidate performance.** Compare serial and adaptive trajectories
+   within each version. Revisit ticks 157–230, the first 355 ticks and
+   the complete convoy. Check chunk generation on fixed seeds and
+   streaming tail latency under simultaneous motion.
+3. **Mod prototype.** Measure one bounded assembly query alongside the
+   existing API. Keep ordered fallback for unknown listeners until owner
+   transfer, cancellation and interference tests pass.
+4. **Independence.** Resume native formats and Bridge after the version
+   boundary and mod contracts have reproducible coverage.
+
 | Phase | Deliverable | Evidence to advance |
 |---|---|---|
 | 0 · Audit | Map execution, rendering, mods, storage, licensing and current benchmarks. | Reproducible baseline, ranked measured costs and a selected first experiment. |
 | 1 · Measurement | Reuse existing capture and benchmark tools. Add missing workloads and regression checks. | Repeatable on one and many workers with variance and correctness checks. |
 | 2 · Streaming | Address measured generation, meshing, allocation and upload stalls. | Better tail frame times at equal quality and comparable terrain availability. |
 | 3 · Simulation | Extend independent tick phases and deterministic cross-boundary work. | Lower busy-world MSPT with matching outcomes and no material small-host regression. |
-| 4 · Mods | Prototype scoped access and moving assemblies. | Stress tests for interacting structures, opaque hooks and ownership transfer. |
+| 4 · Mods | Keep Horizon hooks and add bounded snapshot jobs. | Stress tests for interacting structures, opaque hooks, late jobs and ownership transfer. |
 | 5 · Independence | Native formats, Bridge, separate launcher and branding. | Recovery, migration and interoperability tests, independent packaging and reviewed notices. |
 
 Keep changes small and independently revertible. Record tests, hardware,

@@ -8,6 +8,12 @@ Compare serial and parallel outcomes, including cross-chunk interactions. Preser
 existing parity tests and use a safe ordered path when dependencies are unknown.
 Record reproducible before/after measurements for performance claims. Test each
 change and commit completed units separately. Keep measurements tied to a revision.
+For Minecraft upgrades follow [Skyline version ports](docs/skyline/version-ports.md).
+Start a separate candidate from the recorded fork revision, review the Skyline
+section of the port report and rerun target-version parity and ordered replay.
+Keep the [optimization inventory](docs/skyline/optimizations.md) and
+`tools/skyline_port.py` in sync when adding optimized paths. Preserve the
+[ordered mod contracts](docs/skyline/mod-jobs.md) when adding compute jobs.
 
 The Horizon issue, claim, posting, governance and release workflows below apply
 to upstream contributions. Track local fork work in the Skyline roadmap. Check

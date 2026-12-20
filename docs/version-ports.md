@@ -1,5 +1,9 @@
 # Version ports: from a new Minecraft release to Horizon
 
+For the local fork use [Skyline version ports](skyline/version-ports.md).
+The fork starts from HEAD by default and includes an optimization review
+in the existing JSON and Markdown reports.
+
 Goal: every Minecraft Java release is turned into Rust by Horizon with as little human work as possible. A new
 release is detected, downloaded and prepared on the Mac mini, compared with the version Horizon pins, everything
 data-driven is regenerated, every parity harness runs against it, and what is left is a ranked list of agent-sized
