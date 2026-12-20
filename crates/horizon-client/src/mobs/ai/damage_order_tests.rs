@@ -238,7 +238,9 @@ fn freezing_cramming_block_walk_and_mod_hurts_teleport_inline() {
                 ..w.clone()
             };
             let mut cram_moved = false;
-            for seed in 0..40 {
+            // Java Random.nextInt(4) starts with 2 for seeds 0..40.
+            // Include first draws of 0 so cramming can actually trigger.
+            for seed in (0..40).chain(4096..4136) {
                 let mut m = mob_with_seed(
                     types,
                     2,
@@ -258,7 +260,7 @@ fn freezing_cramming_block_walk_and_mod_hurts_teleport_inline() {
             assert!(cram_moved, "cramming hurt must teleport enderman inline");
 
             let mut shulker_crammed = false;
-            for seed in 0..40 {
+            for seed in (0..40).chain(4096..4136) {
                 let mut s = mob_with_seed(
                     types,
                     3,
