@@ -48,6 +48,13 @@ can try local masks while holding the AI plan fixed. A pass builds at most
 `max(64, rows / 8)` new masks. An incomplete sweep uses the ordered resolver.
 The grid belongs to one game with a fixed collision registry.
 
+[Moving entity contacts](pairs-a06936c.md) use a separate trial later in
+the same interval. Workers find potential intersections for each slot.
+The ordered turn checks actual boxes and publishes movement, including
+resizes within a cell. Escaping a predicted envelope marks the destination
+tiles for live queries until the next rebuild. Damage, passenger and team
+rules, push caps, RNG and impulse application remain on the server.
+
 The [living environment trial](ticks-17d2cfd.md) uses the same snapshot
 scope to batch water and lava depths, eye immersion, fire contact and
 clearance in air. Indexed Rayon ranges preserve mob order. The server

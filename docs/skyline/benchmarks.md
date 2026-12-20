@@ -21,6 +21,11 @@ and `--repeats`. Both modes compare the final hash, population and
 contact and machinery counters. Audit also checks every trajectory hash
 and enables scheduler verification. See [results and scope](soak-a81f053.md).
 
+Add `--convoy --compare-pairs` for [moving contact trials](pairs-a06936c.md).
+The first worker count runs the extra comparisons. The timed grid and
+pairs arms hold other optional jobs off. Verification uses scheduler jobs
+and rechecks every accepted contact query against current grid contents.
+
 ## Collect and compare
 
 ```sh
