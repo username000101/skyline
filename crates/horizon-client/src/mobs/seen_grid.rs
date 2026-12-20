@@ -5,6 +5,7 @@ use crate::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Axis};
 use horizon_core::jmath::Floor;
 mod bodies;
+mod pairs;
 pub use bodies::BodyMode;
 
 #[cfg(any(test, feature = "mob-sweeps"))]
@@ -29,6 +30,7 @@ const DENSE_CELLS_PER_ENTRY: usize = 4;
 /// Snapshot indices by the column holding each box's minimum corner.
 #[derive(Default)]
 pub struct SeenGrid {
+    pairs: pairs::Pairs,
     pub(crate) routes: super::nav::Routes,
     pub(crate) bodies: bodies::Bodies,
     #[cfg(any(test, feature = "mob-sweeps"))]
@@ -93,6 +95,7 @@ impl SeenGrid {
     /// Rebuild the grid for a new tick's boxes, reusing the cell buffers and per-cell
     /// `Vec<u32>` pool so steady-state ticks make zero heap allocations.
     pub fn rebuild(&mut self, boxes: impl Iterator<Item = Aabb>) {
+        self.pairs.active = false;
         #[cfg(any(test, feature = "mob-sweeps"))]
         self.sweeps.clear();
         self.terrain.active = false;
@@ -295,6 +298,9 @@ impl SeenGrid {
     }
     /// Entry `i`'s box is now `b` (the mob moved or resized).
     pub fn update(&mut self, i: usize, b: Aabb) {
+        if self.pairs.active {
+            self.pairs.publish(i, b);
+        }
         #[cfg(any(test, feature = "mob-sweeps"))]
         self.sweeps.moved(i, b);
         self.reach = self.reach.max(width(b));

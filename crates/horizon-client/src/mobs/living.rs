@@ -809,6 +809,22 @@ impl Mob {
             .map(|s| s.bounds)
             .collect();
         }
+        if let Some(grid) = w.others_grid
+            && grid.pairs_active()
+            && let Some(slots) = w.others_solid
+            && slots.len() >= 24
+            && let Some(&slot) = w.others_index.and_then(|index| index.get(&self.id))
+            && let Some(near) = grid.pair_slots(slot, area, w.others)
+        {
+            return near
+                .iter()
+                .copied()
+                .filter(|&i| w.others[i as usize].may_block_mobs() && slots.binary_search(&i).is_ok())
+                .map(|i| &w.others[i as usize])
+                .filter(blocks)
+                .map(|s| s.bounds)
+                .collect();
+        }
         // The turn loop updates grid corners after every move. Reject distant
         // slots before touching the much larger Seen rows, in the same order.
         // Small lists and sweeps outside the grid's budget stay linear.
@@ -2989,6 +3005,50 @@ mod tests {
                 sweep(&rows, &grid, 1000.0),
                 [rows[3].bounds, rows[5].bounds, rows[9].bounds]
             );
+        });
+    }
+
+    #[test]
+    fn moving_contacts_cross_negative_seams_and_recheck_unexpected_arrivals() {
+        use crate::mobs::seen_grid::SeenGrid;
+        crate::mobs::world::with_test_world(&[], |world, types| {
+            let items = world.items.unwrap();
+            let mut pig = Mob::new(
+                100,
+                std::sync::Arc::new(types.types["minecraft:pig"].clone()),
+                Vec3::new(-16.8, 64.0, 0.5),
+                0.0,
+            );
+            pig.velocity = Vec3::new(1.0, 0.0, 0.0);
+            let shell = std::sync::Arc::new(types.types["minecraft:shulker"].clone());
+            let row = |id, x| {
+                Mob::new(id, shell.clone(), Vec3::new(x, 64.0, 0.5), 0.0).seen(None, items)
+            };
+            let solid: Vec<u32> = (0..80).collect();
+            let mut rows: Vec<_> = solid.iter().map(|&i| row(i + 1, 60.5)).collect();
+            rows[79] = row(80, -14.5);
+            rows[79].velocity.x = -1.0;
+            rows.push(pig.seen(None, items));
+            let mut grid = SeenGrid::new(rows.iter().map(|s| s.bounds));
+            let index = [(pig.id, 80_u32)].into_iter().collect();
+            let contacts = |rows: &[crate::mobs::Seen], grid: &SeenGrid| {
+                let view = MobWorld {
+                    others: rows,
+                    others_grid: Some(grid),
+                    others_solid: Some(&solid),
+                    others_index: Some(&index),
+                    ..world.clone()
+                };
+                pig.entity_collisions(&view, pig.velocity)
+            };
+            grid.prepare_pairs(&rows, true);
+            rows[79] = row(80, -15.5);
+            grid.update(79, rows[79].bounds);
+            assert_eq!(contacts(&rows, &grid), [rows[79].bounds]);
+            rows[2] = row(3, -16.5);
+            grid.update(2, rows[2].bounds);
+            assert_eq!(contacts(&rows, &grid), [rows[2].bounds, rows[79].bounds]);
+            assert_eq!(grid.pair_hits(), 1);
         });
     }
 

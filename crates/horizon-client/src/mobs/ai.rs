@@ -3076,12 +3076,23 @@ pub(super) fn push_entities(
     // share: most push queries meet nobody, and the walk reads the
     // snapshot by id for every link of a ridden stack.
     let mut root: Option<u32> = None;
-    for o in w.others_near(bounds) {
+    let mut visit = |o: &super::Seen| {
         if o.id != m.id && o.alive && o.pushable && o.bounds.intersects(bounds) {
             let root = *root.get_or_insert_with(|| root_vehicle(w, m.id, m.extra.mount));
             let same = root_vehicle(w, o.id, o.vehicle) == root;
             targets.push((Who::Mob(o.id), o.position, o.passenger, same, o.is_vehicle));
         }
+    };
+    if let Some(grid) = w.others_grid
+        && grid.pairs_active()
+        && let Some(&slot) = w.others_index.and_then(|index| index.get(&m.id))
+        && let Some(slots) = grid.pair_slots(slot, bounds, w.others)
+    {
+        for &i in slots {
+            visit(&w.others[i as usize]);
+        }
+    } else {
+        w.others_near(bounds).for_each(visit);
     }
     // EntitySelector.pushableBy(this): the teams' collision rules.
     if !targets.is_empty() {

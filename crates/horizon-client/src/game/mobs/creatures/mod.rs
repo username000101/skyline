@@ -255,6 +255,8 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) scheduler_mode: Option<&'static str>,
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) pair_override: Option<bool>,
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) last_dispatch: &'static str,
     pub projectiles: horizon_client::join_seq::JoinList<Projectile, false>,
     /// The entities a family tells the mods ticked, kept between ticks
@@ -1497,6 +1499,7 @@ impl Game<'_> {
         uuid: Option<[i32; 4]>,
         plan: Option<scheduler::Plan>,
         use_terrain: bool,
+        use_pairs: bool,
     ) -> (Vec<Seen>, bool, bool) {
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
         if self.mobs.is_empty() {
@@ -1569,6 +1572,9 @@ impl Game<'_> {
                     |rows| {
                         if fuse {
                             grid.rebuild_indexed(rows, &mut index);
+                            if use_pairs {
+                                grid.prepare_pairs(rows, verify);
+                            }
                             #[cfg(feature = "mob-tick-bench")]
                             if sweeps {
                                 grid.prepare_sweeps(rows);
@@ -1724,13 +1730,15 @@ impl Game<'_> {
             && !horizon_threads::serial_tick_all()
             && mod_api::__private::mods().is_empty();
         let adaptive = automatic && eligible;
-        let (plan, use_terrain) = if adaptive {
+        let (plan, use_terrain, use_pairs) = if adaptive {
             let scheduler = self.creatures.schedulers.entry(level_id).or_default();
-            (Some(scheduler.choose(count, lanes)), scheduler.terrain())
+            (Some(scheduler.choose(count, lanes)), scheduler.terrain(), scheduler.pairs())
         } else {
             self.creatures.schedulers.remove(level_id);
-            (managed.then(|| scheduler::Plan::initial(count, lanes)), false)
+            (managed.then(|| scheduler::Plan::initial(count, lanes)), false, false)
         };
+        #[cfg(feature = "mob-tick-bench")]
+        let use_pairs = self.creatures.pair_override.unwrap_or(use_pairs);
         // Include both the preparation cost and the resulting live work.
         // On ordered trials the helper snapshot still runs without the grid.
         let sample = adaptive.then(|| {
@@ -1743,7 +1751,7 @@ impl Game<'_> {
         });
         let (mut snapshot, grid_ready, shared) =
             horizon_client::spans::time("creature_snapshot", || {
-                self.prepare_creature_snapshot(uuid, plan, use_terrain)
+                self.prepare_creature_snapshot(uuid, plan, use_terrain, use_pairs)
             });
         #[cfg(feature = "mob-tick-bench")]
         if let Some(plan) = plan {
