@@ -210,6 +210,7 @@ public final class VanillaBlockBehaviourExporter {
             o.add(strong);
             o.add(signalError);
             o.add(state.instrument().name());
+            o.add(fluid.isSource());
             states.add(o);
         }
         return states;

@@ -1,9 +1,38 @@
 //! Fluid definitions exported from the pinned game's registry, validated at load.
-use crate::fluid::FluidState;
+use crate::fluid::{FluidKind, FluidState};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt, io,
 };
+
+pub(crate) const UNIFIED: [&str; 3] = ["minecraft:empty", "minecraft:water", "minecraft:lava"];
+
+// 26.4.1 keeps the source bit in the state. Preserve the engine's distinct
+// source and flow kinds, including a full-height falling flow.
+fn unified_state(id: &str, level: u8, source: bool) -> Option<FluidState> {
+    let kind = match (id, source) {
+        ("minecraft:water", true) => FluidKind::Water,
+        ("minecraft:water", false) => FluidKind::FlowingWater,
+        ("minecraft:lava", true) => FluidKind::Lava,
+        ("minecraft:lava", false) => FluidKind::FlowingLava,
+        _ => return None,
+    };
+    (1..=8)
+        .contains(&level)
+        .then(|| FluidState::new(kind, level, !source && level == 8))
+}
+
+pub(crate) fn from_row(row: &[serde_json::Value]) -> Option<FluidState> {
+    let id = *UNIFIED.get(usize::try_from(row.get(2)?.as_u64()?).ok()?)?;
+    let amount = u8::try_from(row.get(3)?.as_u64()?).ok()?;
+    let falling = row.get(4)?.as_bool()?;
+    let source = row.get(9)?.as_bool()?;
+    if id == "minecraft:empty" {
+        return (amount == 0 && !falling && !source).then_some(FluidState::EMPTY);
+    }
+    let state = unified_state(id, amount, source)?;
+    (state.falling() == falling).then_some(state)
+}
 
 /// Why prepared fluid definitions cannot be loaded.
 #[derive(Debug)]
@@ -62,13 +91,29 @@ pub fn load(
     if entries.len() != fluids.len() {
         return Err(invalid());
     }
+    let decode = |value: &serde_json::Value| {
+        if fluids != UNIFIED || value["id"] == "minecraft:empty" {
+            return decode_exact(value);
+        }
+        let id = value["id"].as_str()?;
+        let source = value["properties"]["source"]
+            .as_str()?
+            .parse::<bool>()
+            .ok()?;
+        let level = value["properties"]["level"].as_str()?.parse::<u8>().ok()?;
+        let canonical = serde_json::json!({"id":id, "properties":{"level":level.to_string(),"source":source.to_string()}});
+        if *value != canonical {
+            return None;
+        }
+        unified_state(id, level, source)
+    };
     fluids
         .iter()
         .map(|&id| {
             let export: Export =
                 serde_json::from_value(entries.get(id).ok_or_else(invalid)?.clone())
                     .map_err(|_| invalid())?;
-            let default = decode_exact(&export.default).ok_or_else(invalid)?;
+            let default = decode(&export.default).ok_or_else(invalid)?;
             if default.kind().name() != id {
                 return Err(invalid());
             }
@@ -95,7 +140,7 @@ pub fn load(
                 for value in values {
                     let mut candidate = export.default.clone();
                     candidate["properties"][name] = value.clone().into();
-                    decode_exact(&candidate).ok_or_else(invalid)?;
+                    decode(&candidate).ok_or_else(invalid)?;
                 }
             }
             Ok((
@@ -119,6 +164,29 @@ fn decode_exact(value: &serde_json::Value) -> Option<FluidState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unified_registry_distinguishes_sources_from_full_height_flows() {
+        let row = |id, level, falling, source| {
+            let values = serde_json::json!([0, 0, id, level, falling, 0, 0, false, "HARP", source]);
+            from_row(values.as_array().unwrap())
+        };
+        assert_eq!(row(0, 0, false, false), Some(FluidState::EMPTY));
+        assert_eq!(
+            row(1, 8, false, true),
+            Some(FluidState::new(FluidKind::Water, 8, false))
+        );
+        assert_eq!(
+            row(1, 8, true, false),
+            Some(FluidState::new(FluidKind::FlowingWater, 8, true))
+        );
+        assert_eq!(
+            row(2, 3, false, false),
+            Some(FluidState::new(FluidKind::FlowingLava, 3, false))
+        );
+        assert_eq!(row(2, 8, true, true), None);
+        assert_eq!(row(3, 8, false, true), None);
+    }
+
     #[test]
     fn defaults_are_exact_and_errors_are_typed() {
         let mut value = serde_json::json!({"fluid_state_definitions":{"minecraft:water":{"properties":{"falling":["true","false"]},"default":{"id":"minecraft:water","properties":{"falling":"true"}}}}});

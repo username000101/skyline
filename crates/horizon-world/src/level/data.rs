@@ -766,17 +766,19 @@ fn build_with_gameplay<G: GameplayStateSource>(
     {
         return Err(fail("behaviour exports do not match the block registry"));
     }
-    // Fluid registry order fixes the fluid tick type IDs.
+    // The exported registry and the five internal tick kinds have distinct IDs.
     let fluids: Vec<&str> = behaviour["fluids"]
         .as_array()
         .ok_or_else(|| fail("missing fluid registry"))?
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    if fluids
-        .iter()
-        .copied()
-        .ne(FluidKind::ALL.iter().map(|k| k.name()))
+    let unified = fluids == crate::fluid_definitions::UNIFIED;
+    if !unified
+        && fluids
+            .iter()
+            .copied()
+            .ne(FluidKind::ALL.iter().map(|k| k.name()))
     {
         return Err(fail("fluid registry order differs from Horizon's"));
     }
@@ -931,15 +933,20 @@ fn build_with_gameplay<G: GameplayStateSource>(
             .ok_or_else(|| fail("invalid behaviour state row"))?;
         let int = |i: usize| row.get(i).and_then(Value::as_i64).unwrap_or(0);
         let flags = (int(1) as u32 & 0x7f) | game.gameplay_flags();
-        let fluid_kind = FluidKind::ALL
-            .get(int(2) as usize)
-            .copied()
-            .ok_or_else(|| fail("invalid exported fluid"))?;
-        let fluid = FluidState::new(
-            fluid_kind,
-            int(3) as u8,
-            row.get(4).and_then(Value::as_bool).unwrap_or(false),
-        );
+        let fluid = if unified {
+            crate::fluid_definitions::from_row(row)
+                .ok_or_else(|| fail("invalid unified fluid state"))?
+        } else {
+            let fluid_kind = FluidKind::ALL
+                .get(int(2) as usize)
+                .copied()
+                .ok_or_else(|| fail("invalid exported fluid"))?;
+            FluidState::new(
+                fluid_kind,
+                int(3) as u8,
+                row.get(4).and_then(Value::as_bool).unwrap_or(false),
+            )
+        };
         let fluid = registry
             .state(BlockStateId(id as u32))
             .map(crate::fluid::mod_fluid_of_block)
