@@ -42,7 +42,14 @@ fn usage() -> &'static str {
 }
 
 fn main() -> ExitCode {
-    match real_main() {
+    // Use the same stack budget as the game when loading the full registry.
+    let result = horizon_guest_stack::builder()
+        .name("mob-tick-bench".into())
+        .spawn(real_main)
+        .expect("spawn mob benchmark")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    match result {
         Ok(code) => code,
         Err(error) => {
             eprintln!("mob_tick_bench: {error}");
