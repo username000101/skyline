@@ -130,6 +130,9 @@ libmimalloc-sys = { path = "third_party/libmimalloc-sys" }
 # example and test binary hundreds of megabytes and slow to link.
 [profile.dev]
 debug = "line-tables-only"
+# Keep Cargo's crate cache but avoid per-variant incremental object caches
+# in target/debug. Set CARGO_INCREMENTAL=1 for edit-heavy sessions.
+incremental = false
 
 # Test builds compile every unit with this profile (dependencies included),
 # and CI rebuilds workspace test binaries on every run, so debuginfo costs
@@ -138,6 +141,7 @@ debug = "line-tables-only"
 # frame, just without file:line. Dev builds keep line tables above.
 [profile.test]
 debug = 0
+incremental = false
 
 # horizon-client-render builds crash-report stacks from std backtraces,
 # whose frames carry file:line only with debuginfo; the crash tests pin
