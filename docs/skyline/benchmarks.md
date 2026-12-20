@@ -26,6 +26,13 @@ The first worker count runs the extra comparisons. The timed grid and
 pairs arms hold other optional jobs off. Verification uses scheduler jobs
 and rechecks every accepted contact query against current grid contents.
 
+Use `--compare-pushes` with `--convoy` to hold pair planning on and
+compare final sweeps on matching repeat and tick numbers. See
+[results and limitations](pushes-df01630.md). Timing output lists the
+slowest 1% of individual samples and separately ranks tick numbers
+exceeding 50 ms in every repeat by their fastest sample. Nested phase
+durations overlap. Never add them together.
+
 ## Collect and compare
 
 ```sh

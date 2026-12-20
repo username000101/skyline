@@ -43,6 +43,9 @@ fix and verified grounded movement across 3000 ticks. The scheduler now
 tests section-local masks between AI trials. [Moving contacts](pairs-a06936c.md)
 add a separate parallel search for push and solid candidates, verified on
 opposing factory traffic. The older 64-slot sweep mask remains experimental.
+[Final pushes and tick tails](pushes-df01630.md) cover early contact
+planning on dense levels and per-target impulse application. Profile the
+first 355 ticks of the convoy separately from later isolated stalls.
 Validate real worlds and other CPUs before widening dispatch.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.

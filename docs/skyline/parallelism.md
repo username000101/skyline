@@ -53,7 +53,15 @@ the same interval. Workers find potential intersections for each slot.
 The ordered turn checks actual boxes and publishes movement, including
 resizes within a cell. Escaping a predicted envelope marks the destination
 tiles for live queries until the next rebuild. Damage, passenger and team
-rules, push caps, RNG and impulse application remain on the server.
+rules, push caps, RNG and impulses due before a turn stay on the server.
+Large initial shared plans start with contacts enabled. Automatic contact
+planning requires eight rows per occupied grid column on average.
+
+[Final pushes](pushes-df01630.md) can share the tick pool after retention.
+The owner touches the roster and lends disjoint velocity and sync fields.
+All additions to one target preserve event order. A resumed roster,
+ambiguous IDs, unavailable grid, small queue or interrupted pass retains
+the existing ordered or deferred delivery semantics.
 
 The [living environment trial](ticks-17d2cfd.md) uses the same snapshot
 scope to batch water and lava depths, eye immersion, fire contact and
