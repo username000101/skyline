@@ -21,9 +21,10 @@ import subprocess
 import sys
 
 try:
-    from . import class_index, vanilla_map
+    from . import class_index, skyline_port, vanilla_map
 except ImportError:
     import class_index
+    import skyline_port
     import vanilla_map
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -330,6 +331,7 @@ def build(diff, mapping, old, new, pinned_facts, results=None, root=ROOT, regen=
     classes = diff["classes"]
     return {
         "old": old, "new": new,
+        "skyline": skyline_port.impact(diff, mapping),
         "summary": {
             "facts": diff["facts"], "ranks": dict(sorted(Counter(i["rank"] for i in items).items())),
             "classes": {"added": len(classes["added"]), "removed": len(classes["removed"]),
@@ -377,6 +379,8 @@ def markdown(report, limit=12):
         h = report["harnesses"]
         lines.append(f"- harnesses on {report['new']}: {h['pass']} pass, {h['oracle']} whose oracle no longer compiles, "
                      f"{h['fail']} fail; {h['new']} newly failing, {h['known']} failing on {report['old']} too")
+    if "skyline" in report:
+        lines += skyline_port.markdown(report["skyline"])
     names = {1: "Blocks the switch", 2: "Proved by a harness: rerun it", 3: "Ported, no harness",
              4: "New content", 5: "Not ported"}
     for rank in sorted({i["rank"] for i in report["items"]}):
