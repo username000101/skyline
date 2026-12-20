@@ -93,7 +93,8 @@ def isolated(root, workers):
 
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
              serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None,
-             indexed_hits=False, scheduler=None, ticks=80, repeats=5, audit=False, ordered=False):
+             indexed_hits=False, scheduler=None, ticks=80, repeats=5, audit=False, ordered=False,
+             convoy=False, pairs=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -101,6 +102,10 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["HORIZON_SERIAL_TICK"] = "all"
         if audit:
             env["MOB_TICK_BENCH_AUDIT"] = "1"
+        if convoy:
+            env["MOB_TICK_BENCH_CONVOY"] = "1"
+        if pairs is not None:
+            env["MOB_TICK_BENCH_PAIRS"] = "on" if pairs else "off"
         if descent:
             env["MOB_TICK_BENCH_DESCENT"] = descent
         if serial_grid:
@@ -141,6 +146,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             require(raw.get("body_mode") == bodies, "Requested body mode unavailable")
             require(raw.get("path_mode") == paths, "Requested path mode unavailable")
             require(raw.get("scheduler") == scheduler, "Requested scheduler unavailable")
+            require(raw.get("convoy", False) is convoy and raw.get("pair_override") is pairs,
+                    "Requested contact workload unavailable")
             require(raw.get("indexed_hits", False) is indexed_hits, "Requested combat mode unavailable")
             return raw
         extra = ["--snapshot", root / "check"] if snapshot else []

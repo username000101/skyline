@@ -379,6 +379,12 @@ fn reset_fixture(
     game.dropped.clear();
     game.orbs.clear();
     game.creatures = Default::default();
+    game.creatures.pair_override = match std::env::var("MOB_TICK_BENCH_PAIRS").as_deref() {
+        Ok("on") => Some(true),
+        Ok("off") => Some(false),
+        Err(std::env::VarError::NotPresent) => None,
+        _ => return Err("Invalid pair mode".into()),
+    };
     game.creatures.scheduler_mode = match std::env::var("MOB_TICK_BENCH_SCHEDULER").as_deref() {
         Ok("static") => Some("static"),
         Ok("adaptive") => Some("adaptive"),
@@ -459,6 +465,7 @@ fn reset_fixture(
             .map_err(|e| format!("player: {e:?}"))?,
     );
     game.tickets.update(None);
+    let convoy = std::env::var_os("MOB_TICK_BENCH_CONVOY").is_some();
     for (index, placement) in placements.iter().enumerate() {
         let mut mob = Mob::new(
             (index + 1) as u32,
@@ -477,7 +484,8 @@ fn reset_fixture(
                 mob.velocity = Vec3::new(1.0, -0.08, 0.0);
             }
         }
-        if config.factory && (PROBES..PROBES + factory::PRESSES).contains(&index) {
+        let end = if convoy { factory::END } else { PROBES + factory::PRESSES };
+        if config.factory && (PROBES..end).contains(&index) {
             mob.no_ai = true;
             mob.behaviour.navigation_ticks = true;
             mob.on_ground = true;
@@ -690,6 +698,13 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
     if config.factory {
         factory::place(&game, &mut placements)?;
     }
+    let convoy = std::env::var_os("MOB_TICK_BENCH_CONVOY").is_some();
+    if convoy {
+        if !config.factory {
+            return Err("convoy requires factory".into());
+        }
+        factory::convoy(&game, &mut placements)?;
+    }
 
     horizon_client::spans::enable(true);
     let _ = horizon_client::spans::take_raw();
@@ -697,7 +712,11 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
     // Warm up on a fixture the measured repeats then reset away.
     reset_fixture(&mut game, config, &placements)?;
     let mut warm = factory::Factory::default();
+    let mut warm_traffic = factory::Convoy::default();
     for tick in 0..config.warmup_ticks {
+        if convoy {
+            warm_traffic.drive(&mut game, tick);
+        }
         if config.factory {
             warm.drive(&mut game, tick)?;
         }
@@ -728,6 +747,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         let mut phase_ns: BTreeMap<&'static str, f64> = BTreeMap::new();
         let mut contacts = Contacts::default();
         let mut factory = factory::Factory::default();
+        let mut traffic = factory::Convoy::default();
         #[cfg(feature = "mob-turn-profile")]
         let mut cursor = horizon_client::mobs::turn_profile::TickProfile::default();
         #[cfg(feature = "mob-turn-profile")]
@@ -742,6 +762,9 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             #[cfg(feature = "mob-turn-profile")]
             horizon_client::mobs::turn_profile::detail::begin();
             let tick_start = Instant::now();
+            if convoy {
+                traffic.drive(&mut game, tick);
+            }
             if config.factory {
                 horizon_client::spans::time("factory_motion", || factory.drive(&mut game, tick))?;
             }
@@ -758,6 +781,9 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             // Exclude trace hashing, span draining and report allocation.
             let mut sample = [0_u64; TICK_COLUMNS.len()];
             sample[0] = tick_start.elapsed().as_nanos() as u64;
+            if convoy {
+                traffic.observe(&game);
+            }
             #[cfg(feature = "mob-turn-profile")]
             details.push(horizon_client::mobs::turn_profile::detail::finish());
             if let Some(check) = &mut audit {
@@ -805,6 +831,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             "total_ns_per_tick": total,
             "shared_collision_grids": game.creatures.shared_collision_grids,
             "sweep_hits": game.creatures.tick_grid.sweep_hits(),
+            "pair_hits": game.creatures.tick_grid.pair_hits(),
         }));
         if config.contacts {
             repeat_rows.last_mut().unwrap()["contacts"] = json!({
@@ -814,6 +841,9 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         }
         if config.factory {
             repeat_rows.last_mut().unwrap()["factory"] = factory.report();
+            if convoy {
+                repeat_rows.last_mut().unwrap()["factory"]["convoy"] = traffic.report();
+            }
         }
         #[cfg(feature = "mob-turn-profile")]
         {
@@ -877,6 +907,8 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         "tick_columns": TICK_COLUMNS,
         "indexed_hits": game.creatures.indexed_hits,
         "scheduler": game.creatures.scheduler_mode,
+        "pair_override": game.creatures.pair_override,
+        "convoy": convoy,
         "scheduled_terrain": matches!(game.creatures.scheduler_mode, Some("adaptive" | "verify"))
             && game.creatures.terrain_motion.is_none(),
         "path_mode": std::env::var("MOB_TICK_BENCH_PATHS").ok(),

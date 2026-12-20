@@ -10,6 +10,20 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_convoy_requires_real_traffic_and_planned_queries(self):
+        traffic = dict(meetings=10, crossings=0, blocked=2)
+        row = dict(hash="same", entities=100, trajectory=[], tick_samples_ns=[[1]] * 32,
+                   factory=dict(convoy=traffic), shared_collision_grids=32, pair_hits=0)
+        raw = dict(repeat_seeds=True, deterministic=True, audit=False, convoy=True,
+                   pair_override=True, repeats_detail=[row, row])
+        with self.assertRaisesRegex(ValueError, "Inactive convoy"):
+            skyline_soak.check(raw, 32, 2, False, None)
+        traffic["crossings"] = 20
+        with self.assertRaisesRegex(ValueError, "planning activity"):
+            skyline_soak.check(raw, 32, 2, False, None)
+        row["pair_hits"] = 400
+        skyline_soak.check(raw, 32, 2, False, None)
+
     def test_detects_missed_cross_chunk_contact_even_without_audit(self):
         row = dict(hash="same", entities=1, trajectory=[], tick_samples_ns=[[1]],
                    contacts={"cross_chunk_steps": 1})

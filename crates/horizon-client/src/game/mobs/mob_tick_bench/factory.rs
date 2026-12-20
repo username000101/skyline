@@ -4,6 +4,81 @@ use horizon_core::position::BlockPos;
 use serde_json::{Value, json};
 
 pub(super) const PRESSES: usize = 8;
+const START: usize = PROBES + PRESSES;
+pub(super) const END: usize = START + 240;
+
+// Two opposing streams on six signed chunk seams. Leave the press
+// probes clear, but run through the swept volume of the carriages.
+fn lane(i: usize) -> (f64, f64, f64) {
+    let row = (i / 2) % 20;
+    let x = (i / 40) as f64 * 16.0 - 48.0;
+    let z = row as f64 + if row < 8 { 1.5 } else { 4.5 };
+    (x, z, if i.is_multiple_of(2) { -1.0 } else { 1.0 })
+}
+
+pub(super) fn convoy(game: &Game<'_>, placements: &mut [Placement]) -> Result<(), String> {
+    let pig = game.res.mob_types().get("minecraft:pig").ok_or("no pig")?;
+    for (i, p) in placements
+        .get_mut(START..END)
+        .ok_or("too few mobs for convoy")?
+        .iter_mut()
+        .enumerate()
+    {
+        let (x, z, side) = lane(i);
+        p.kind = pig.clone();
+        p.position = Vec3::new(x + side * 2.5, 64.0, z);
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct Convoy {
+    before: Vec<f64>,
+    crossings: usize,
+    meetings: usize,
+    blocked: usize,
+}
+
+impl Convoy {
+    pub(super) fn drive(&mut self, game: &mut Game<'_>, tick: usize) {
+        self.before.resize(END - START, 0.0);
+        for m in &mut game.mobs {
+            let Some(i) = (m.id as usize)
+                .checked_sub(START + 1)
+                .filter(|&i| i < END - START)
+            else {
+                continue;
+            };
+            let (x, z, side) = lane(i);
+            self.before[i] = m.position.x;
+            let target = x + side * if tick % 16 < 8 { -2.5 } else { 2.5 };
+            m.velocity.x = (target - m.position.x).clamp(-0.75, 0.75);
+            m.velocity.z = (z - m.position.z).clamp(-0.25, 0.25);
+        }
+    }
+
+    pub(super) fn observe(&mut self, game: &Game<'_>) {
+        let mut partner = [None; (END - START) / 2];
+        for m in &game.mobs {
+            let Some(i) = (m.id as usize)
+                .checked_sub(START + 1)
+                .filter(|&i| i < END - START)
+            else {
+                continue;
+            };
+            let (x, _, _) = lane(i);
+            self.crossings += usize::from((self.before[i] < x) != (m.position.x < x));
+            self.blocked += usize::from(m.horizontal_collision);
+            if let Some(b) = partner[i / 2].replace(m.bounds()) {
+                self.meetings += usize::from(m.bounds().intersects(b));
+            }
+        }
+    }
+
+    pub(super) fn report(&self) -> Value {
+        json!({"crossings": self.crossings, "meetings": self.meetings, "blocked": self.blocked})
+    }
+}
 
 fn station(i: usize) -> (i32, i32) {
     ((i as i32 % 4) * 32 - 48, 10 + (i as i32 / 4) * 16)
