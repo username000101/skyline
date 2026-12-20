@@ -236,12 +236,18 @@ def gen_suggestions(root, version, store, build):
 
 
 def gen_vanilla_order(root, version, store, build):
-    """vanilla's tree (the command-parse oracle's export) against Horizon's (command_parse_fixture tree)."""
+    """Compare registration order even if the candidate split tree export from live parsing."""
     server = classpaths(root, version)["server"]
-    classes = compile_oracle(root, version, server, [root / PARITY / "VanillaCommandParseOracle.java"],
-                             build / "parse")
+    exporter = root / PARITY / "VanillaCommandTreeExporter.java"
+    if exporter.is_file():
+        # Horizon applies the same order table to dedicated and integrated servers.
+        args = [build, "ALL"]
+    else:
+        exporter = root / PARITY / "VanillaCommandParseOracle.java"
+        args = ["tree", build]
+    classes = compile_oracle(root, version, server, [exporter], build / "parse")
     run(["java", "-Xmx1G", "-cp", os.pathsep.join(map(str, [classes, *server])),
-         "dev.horizonlab.parity.VanillaCommandParseOracle", "tree", build], build)
+         f"dev.horizonlab.parity.{exporter.stem}", *args], build)
     env = dict(os.environ, CARGO_TARGET_DIR=str(root / ".local" / "port-target"))
     jobs = os.environ.get("FLEET_LOAD_JOBS")
     run(["cargo", "build", "-p", 'horizon-client-lib', "--example", "client_probe",
