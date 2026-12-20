@@ -33,6 +33,12 @@ slowest 1% of individual samples and separately ranks tick numbers
 exceeding 50 ms in every repeat by their fastest sample. Nested phase
 durations overlap. Never add them together.
 
+Use `--convoy --compare-nav` for [navigation batches](nav-b055ac0.md).
+The first worker count runs two additional fixed configurations with
+pair planning and filtered paths enabled. The runner compares request
+and hit counts on each tick and reports reused invalidation decisions.
+Add `--audit` to recheck those decisions against the live linear scan.
+
 ## Collect and compare
 
 ```sh

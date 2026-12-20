@@ -90,6 +90,14 @@ step cost and search limits before reuse. A miss runs the usual search.
 Selector decisions, RNG and navigation updates remain ordered. Deferred
 combat reuses the tick ID index with live slot validation.
 
+[Batched navigation](nav-b055ac0.md) prepares ground search inputs in
+parallel from 128 candidates. For 32 to 512 writes, workers also save
+the route invalidation decision. A sorted copy narrows the X range
+before the exact 3D test. Reuse requires the same ordered list of live
+collision changes and the same route midpoint and radius at the mob's
+turn. A mismatch falls back to the ordered scan. Verification repeats
+that scan for both positive and negative decisions.
+
 [Melee planning](melee-ae6e508.md) also handles a running pursuit when
 its timer is at most one, including reduced selector turns. A player
 position on the snapshot is only a prediction. Target selection,
