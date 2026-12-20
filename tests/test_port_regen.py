@@ -28,7 +28,7 @@ class UntrackedStatusTests(unittest.TestCase):
         with mock.patch.dict(os.environ, git_env, clear=True), tempfile.TemporaryDirectory(prefix='port-regen-') as folder:
             root = Path(folder)
             for args in (('init', '-q'), ('config', 'user.email', 'test@example.invalid'),
-                         ('config', 'user.name', 'test')):
+                         ('config', 'user.name', 'test'), ('config', 'commit.gpgsign', 'false')):
                 subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
             (root / 'gen').mkdir()
             (root / 'gen/existing.rs').write_text('// old\n')
@@ -84,11 +84,29 @@ class InterpreterTests(unittest.TestCase):
 
 
 class StatusTests(unittest.TestCase):
+    def test_candidate_requires_clean_descendant_of_the_fork(self):
+        git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+        with mock.patch.dict(os.environ, git_env, clear=True), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            regen.git("init", "-q", cwd=root)
+            for key, value in [("user.email", "t@example.invalid"), ("user.name", "t")]:
+                regen.git("config", key, value, cwd=root)
+            regen.git("commit", "--allow-empty", "--no-gpg-sign", "-m", "fork", cwd=root)
+            base = regen.git("rev-parse", "HEAD", cwd=root).strip()
+            regen.validate_candidate(root, base)
+            with self.assertRaisesRegex(SystemExit, "requested base"):
+                regen.validate_candidate(root, "0" * 40)
+            (root / "unsaved").write_text("keep")
+            with self.assertRaisesRegex(SystemExit, "uncommitted"):
+                regen.validate_candidate(root, base)
+
+
     def test_a_new_declared_output_is_regenerated_and_committed(self):
         git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
         with mock.patch.dict(os.environ, git_env, clear=True), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+            for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"],
+                         ["config", "commit.gpgsign", "false"]):
                 regen.git(*args, cwd=root)
             (root / "research-lock.json").write_text("{}\n")
             (root / "gen.rs").write_text("a\n")

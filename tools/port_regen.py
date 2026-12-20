@@ -4,7 +4,7 @@
 
 Used through `version_port.py regen NEW`:
 
-1. the candidate: a worktree of `port/NEW` (from --base, default origin/main), its research-lock.json pinned to
+1. the candidate: a worktree of `port/NEW` (from --base, default HEAD), its research-lock.json pinned to
    NEW (version, version JSON, jars, Java);
 2. its .local: NEW's jars, libraries and manifest prepared by tools/lab.py prepare from the version store (a
    launcher-shaped copy of the download), NEW's data generator reports, the shared tools;
@@ -110,6 +110,20 @@ def prepare_local(root, version, found, store):
     local = root / ".local"
     if local.is_symlink():
         raise SystemExit(f"{local} links to a shared directory; a candidate needs its own")
+    if os.name == "nt" and store in found["client"].parents:
+        # Windows can deny directory symlinks. Keep downloaded candidates
+        # private and let lab verify the libraries and decompiler as usual.
+        reports = local / "datagen" / "out" / "reports"
+        if not reports.exists():
+            shutil.copytree(found["reports"], reports)
+        vf = json.loads((root / "research-lock.json").read_text())["vineflower"]
+        tool = shared / "tools" / f"vineflower-{vf['version']}.jar"
+        if tool.is_file() and not (local / "tools" / tool.name).exists():
+            (local / "tools").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tool, local / "tools" / tool.name)
+        tree = launcher_tree(store, json.loads(found["version_json"].read_text()))
+        run([python(), "tools/lab.py", "prepare", "--minecraft-dir", tree, "--server-jar", found["server"]], root)
+        return
     link(shared / "tools", local / "tools")
     link(found["reports"], local / "datagen" / "out" / "reports")
     jars = found["client"].parent
@@ -124,23 +138,9 @@ def prepare_local(root, version, found, store):
         run([python(), "tools/lab.py", "prepare", "--minecraft-dir", tree, "--server-jar", found["server"]], root)
 
 
-_PYTHON = None
-
-
 def python():
-    """The interpreter to run the other tools with. Git for Windows puts a
-    `python3` on PATH that is only the Store stub: it prints "Python" and exits
-    49, so probe the names and keep the first one that runs Python 3."""
-    global _PYTHON
-    if _PYTHON is None:
-        _PYTHON = "python3"
-        for name in ("python3", "python", "py"):
-            found = shutil.which(name)
-            probe = [found, "-c", "import sys; sys.exit(sys.version_info < (3,))"] if found else None
-            if probe and subprocess.run(probe, capture_output=True).returncode == 0:
-                _PYTHON = found
-                break
-    return _PYTHON
+    """Reuse the running Python, including uv installs outside PATH and Windows Store aliases."""
+    return sys.executable
 
 
 class Failed(RuntimeError):
@@ -314,16 +314,28 @@ def commit(root, version, results):
     return git("rev-parse", "HEAD", cwd=root).strip()
 
 
+def validate_candidate(root, revision):
+    """Refuse to regenerate over an unrelated or modified checkout."""
+    if root.resolve() == lab.ROOT.resolve():
+        raise SystemExit("Port into a separate worktree")
+    if git("merge-base", revision, "HEAD", cwd=root, check=False).strip() != revision:
+        raise SystemExit(f"Candidate does not contain requested base {revision}")
+    if git("status", "--porcelain", cwd=root).strip():
+        raise SystemExit("Port candidate has uncommitted changes")
+
+
 def regen(version, found, store, base, path, names=None):
     """The whole stage: {old, new, candidate, commit, generators}."""
     old = json.loads(git("show", f"{base}:research-lock.json"))["minecraft"]["version"]
-    root = candidate(version, base, path)
+    revision = git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    root = candidate(version, revision, path)
+    validate_candidate(root, revision)
     pin(root, found["version_json"])
-    print(f"Candidate {root} (port/{version}, was {old})", flush=True)
+    print(f"Candidate {root} (base {revision[:12]}, was {old})", flush=True)
     prepare_local(root, version, found, store)
     decompile_classes(root, version, store)
     results = run_generators(root, version, store, names)
-    return {"old": old, "new": version, "candidate": str(root), "commit": commit(root, version, results),
+    return {"old": old, "new": version, "base": revision, "candidate": str(root), "commit": commit(root, version, results),
             "generators": results}
 
 
