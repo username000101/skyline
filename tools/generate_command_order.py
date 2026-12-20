@@ -15,14 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("vanilla", type=Path)
-    parser.add_argument("rust", type=Path)
-    parser.add_argument("--out", type=Path, default=ROOT / "crates/horizon-command/src/vanilla_order.rs")
-    args = parser.parse_args()
-    vanilla = json.loads(args.vanilla.read_text())
-    rust = json.loads(args.rust.read_text())
+def orders(vanilla, rust):
     rows = []
 
     def walk(v, r, path):
@@ -33,13 +26,27 @@ def main():
             return
         order = r.get("order", [])
         shared = [n for n in names if n in order]
+        # The fixture registers an integrated server. The game also applies
+        # this table to dedicated servers, which add their own root commands.
         if shared != [n for n in order if n in names]:
-            rows.append((" ".join(path), shared))
+            rows.append((" ".join(path), names if not path else shared))
         for n in names:
             if n in r.get("children", {}):
                 walk(v["children"][n], r["children"][n], path + [n])
 
     walk(vanilla, rust, [])
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("vanilla", type=Path)
+    parser.add_argument("rust", type=Path)
+    parser.add_argument("--out", type=Path, default=ROOT / "crates/horizon-command/src/vanilla_order.rs")
+    args = parser.parse_args()
+    vanilla = json.loads(args.vanilla.read_text())
+    rust = json.loads(args.rust.read_text())
+    rows = orders(vanilla, rust)
     if not rows or rows[0][0] != "":
         raise SystemExit("expected the root's order to differ")
     lines = [
