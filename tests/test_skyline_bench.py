@@ -10,6 +10,29 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_repeated_overruns_exclude_isolated_stalls_and_exact_budget(self):
+        samples = [[90, 51, 52, 200], [50, 100, 54, 35]]
+        tail = skyline_soak.tail_profile(
+            [{"tick_samples_ns": [[t * 1_000_000] * 7 for t in run]} for run in samples])
+        self.assertEqual(tail["over_budget_all_repeats"], 2)
+        self.assertEqual(tail["last_repeated_overrun"], 3)
+        self.assertEqual(tail["slowest_repeated_ticks"], [3, 2])
+
+    def test_push_comparison_matches_the_same_tick_and_ignores_fallback(self):
+        serial = [(1_000, False), (20_000, False), (5_000, False)]
+        trial = [(2_000, True), (1_000, False), (2_000, True)]
+        self.assertEqual(skyline_soak.matched_pushes(serial, trial),
+                         dict(ticks=2, wins=1, serial_us=3, shared_us=2))
+
+    def test_slow_ticks_use_repeat_local_numbers_and_preserve_phase_rows(self):
+        repeats = [{"tick_samples_ns": [[1] * 7 for _ in range(120)]} for _ in range(2)]
+        for repeat, tick, ms in [(0, 3, 60), (1, 101, 80), (1, 1, 70)]:
+            repeats[repeat]["tick_samples_ns"][tick - 1] = [ms * 1_000_000] * 7
+        tail = skyline_soak.tail_profile(repeats)
+        self.assertEqual(tail["worst_ticks"], [101, 1, 3])
+        self.assertEqual(tail["first_100"], 2)
+        self.assertEqual(tail["mean_ms"]["creature_loop"], 70)
+
     def test_serial_push_control_rejects_worker_activity(self):
         row = dict(hash="same", entities=100, trajectory=[], tick_samples_ns=[[1]],
                    final_pushes=[[1000, True]])

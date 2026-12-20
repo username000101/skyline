@@ -47,6 +47,37 @@ def check(raw, ticks, repeats, audit, reference):
     return reference
 
 
+def matched_pushes(control, candidate):
+    """Compare only ticks where the candidate dispatched the final sweep."""
+    selected = [(old, new) for (old, _), (new, active) in zip(control, candidate, strict=True)
+                if active]
+    bench.require(selected, "No shared final sweeps to compare")
+    return {"ticks": len(selected), "wins": sum(new < old for old, new in selected),
+            "serial_us": statistics.mean(old for old, _ in selected) / 1000,
+            "shared_us": statistics.mean(new for _, new in selected) / 1000}
+
+
+def tail_profile(repeats):
+    """Locate the slowest 1% in repeat-local time, preserving ties by input order."""
+    series = [r["tick_samples_ns"] for r in repeats]
+    rows = [(tick, sample) for samples in series for tick, sample in enumerate(samples, 1)]
+    worst = sorted(rows, key=lambda x: -x[1][0])[:(len(rows) + 99) // 100]
+    # Rank by the fastest repeat at that tick, so one stall cannot dominate.
+    floors = [(tick, min(row[0] for row in group))
+              for tick, group in enumerate(zip(*series, strict=True), 1)]
+    repeated = [(tick, ns) for tick, ns in floors if ns > 50_000_000]
+    return {"n": len(worst), "last_tick": max(tick for tick, _ in worst),
+            "first_100": sum(tick <= 100 for tick, _ in worst),
+            "worst_ticks": [tick for tick, _ in worst[:5]],
+            "over_budget_all_repeats": len(repeated),
+            "last_repeated_overrun": repeated[-1][0] if repeated else None,
+            "slowest_repeated_ticks": [tick for tick, _ in
+                                       sorted(repeated, key=lambda x: -x[1])[:5]],
+            "mean_ms": {name: round(statistics.mean(values) / 1e6, 3)
+                        for name, values in zip(bench.TICK_COLUMNS,
+                                                zip(*(row for _, row in worst)), strict=True)}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -73,6 +104,7 @@ def main():
                     dirty=bool(bench.command("git", "status", "--porcelain")))
     args.output.mkdir(parents=True, exist_ok=False)
     reference = None
+    push_control = None
     runs = [("ordered", args.workers[0], None)]
     if args.compare_pairs or args.compare_pushes:
         # Hold AI and terrain off in both timing arms. Audit runs use
@@ -105,8 +137,13 @@ def main():
         print(name, reference[0], "terrain moves", [r["terrain_moves"] for r in raw["repeats_detail"]],
               "pair queries", [r["pair_hits"] for r in raw["repeats_detail"]], flush=True)
         if not args.audit:
+            if mode == "serial-pushes":
+                push_control = pushes
+            if mode == "pairs" and push_control is not None:
+                print("Matched final sweeps", matched_pushes(push_control, pushes))
             samples = [s for row in raw["repeats_detail"] for s in row["tick_samples_ns"]]
             stats = bench.tick_stats(samples)
+            print("Slowest 1%", tail_profile(raw["repeats_detail"]))
             print("Final push mean ms", statistics.mean(ns for ns, _ in pushes) / 1e6)
             print("mean ms", statistics.mean(s[0] for s in samples) / 1e6,
                   {k: v for k, v in stats.items() if k != "worst"}, flush=True)
