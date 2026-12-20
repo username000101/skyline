@@ -73,7 +73,8 @@ pub fn load(root: &Path, properties: &MovementProperties<'_>) -> Result<BlockLan
             },
             "SlimeBlock" => FallDefinition::Slime,
             "PowderSnowBlock" => FallDefinition::PowderSnow,
-            "PointedDripstoneBlock" => FallDefinition::PointedDripstone,
+            // Both call SpeleothemBlock.fallOnDamage for upward tips.
+            "PointedDripstoneBlock" | "IcicleBlock" => FallDefinition::PointedDripstone,
             "FarmlandBlock" => FallDefinition::Farmland {
                 base_block: d["base"].as_str().ok_or("missing farmland base")?.into(),
             },

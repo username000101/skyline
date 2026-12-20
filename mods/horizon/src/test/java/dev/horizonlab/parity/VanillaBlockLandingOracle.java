@@ -27,7 +27,11 @@ public final class VanillaBlockLandingOracle {
     static String pos(BlockPos p){return p.getX()+" "+p.getY()+" "+p.getZ();}
     static String bounds(String label,AABB b){return String.format("%s %016x %016x %016x %016x %016x %016x",label,Double.doubleToLongBits(b.minX),Double.doubleToLongBits(b.minY),Double.doubleToLongBits(b.minZ),Double.doubleToLongBits(b.maxX),Double.doubleToLongBits(b.maxY),Double.doubleToLongBits(b.maxZ));}
     static AABB box(JsonElement v){var a=v.getAsJsonArray();return new AABB(number(a.get(0)),number(a.get(1)),number(a.get(2)),number(a.get(3)),number(a.get(4)),number(a.get(5)));}
-    static String sound(SoundEvent s){if(s==SoundEvents.HONEY_BLOCK_SLIDE)return "honey-slide";if(s==SoundEvents.HONEY_BLOCK_FALL)return "honey-fall";if(s==SoundEvents.TURTLE_EGG_BREAK)return "egg-break";if(s==SoundEvents.SHELF_MUSHROOM_BOUNCE)return "mushroom";if(s==SoundEvents.GENERIC_SMALL_FALL)return "small";if(s==SoundEvents.GENERIC_BIG_FALL)return "big";throw new AssertionError(s);}
+    static RegistryAccess world;
+    static SoundEvent honeyFall() {
+        return BuiltInRegistries.SOUND_EVENT.getValue(net.minecraft.resources.Identifier.parse("minecraft:block.honey_block.fall"));
+    }
+    static String sound(SoundEvent s){if(s==SoundEvents.HONEY_BLOCK_SLIDE)return "honey-slide";if(s==honeyFall())return "honey-fall";if(s==SoundEvents.TURTLE_EGG_BREAK)return "egg-break";if(s==SoundEvents.SHELF_MUSHROOM_BOUNCE)return "mushroom";if(s==SoundEvents.GENERIC_SMALL_FALL)return "small";if(s==SoundEvents.GENERIC_BIG_FALL)return "big";throw new AssertionError(s);}
     static final class Data {
         JsonObject f;PrintWriter out;int calls;BlockState state;Sources sources;Rules rules;Server server;RandomSource random;List<Occupant> occupants;
         boolean flag(String name){return f.get(name).getAsBoolean();}
@@ -51,7 +55,7 @@ public final class VanillaBlockLandingOracle {
     }
     static final class Server extends net.minecraft.server.MinecraftServer {
         @Override public int getMaxPlayers(){throw new UnsupportedOperationException();}
-        Data d;Server(){super(null,null,null,null,Optional.empty(),null,null,null,null,false,null);}
+        Data d;Server(){super(null,null,null,null,Optional.empty(),null,null,null,null,false,null,0L);}
         @Override public boolean isUnderSpawnProtection(net.minecraft.server.level.ServerLevel level,BlockPos p,Player player){d.query("protection "+pos(p));return d.flag("protected");}
         @Override public boolean initServer(){throw new UnsupportedOperationException();}
         @Override public net.minecraft.server.permissions.LevelBasedPermissionSet operatorUserPermissions(){throw new UnsupportedOperationException();}
@@ -70,7 +74,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean isSingleplayerOwner(net.minecraft.server.players.NameAndId p0){throw new UnsupportedOperationException();}
     }
     static final class ServerWorld extends net.minecraft.server.level.ServerLevel {
-        Data d;ServerWorld(){super(null,null,null,null,null,null,false,0L,List.of(),false);}
+        @Override public RegistryAccess registryAccess(){return world;}
+        Data d;ServerWorld(){super(null,null,null,null,null,null,List.of(),false);}
         @Override public GameRules getGameRules(){d.query("rules");return d.rules;}
 
         @Override public boolean isClientSide(){d.query("client");return d.flag("client");}
@@ -86,7 +91,8 @@ public final class VanillaBlockLandingOracle {
         @Override public List<Entity> getEntities(Entity excluded,AABB bounds){return d.entities(excluded,bounds);}
     }
     static final class ClientWorld extends Level {
-        Data d;ClientWorld(){super(null,null,null,null,false,false,0L,0);}
+        @Override public RegistryAccess registryAccess(){return world;}
+        Data d;ClientWorld(){super(null,null,null,null,false,0);}
 
         @Override public boolean isClientSide(){d.query("client");return d.flag("client");}
         @Override public RandomSource getRandom(){d.query("random");return d.random;}
@@ -106,7 +112,7 @@ public final class VanillaBlockLandingOracle {
 @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){throw new UnsupportedOperationException();}
 @Override public void explode(net.minecraft.world.entity.Entity p0,net.minecraft.world.damagesource.DamageSource p1,net.minecraft.world.level.ExplosionDamageCalculator p2,double p3,double p4,double p5,float p6,boolean p7,net.minecraft.world.level.Level.ExplosionInteraction p8,net.minecraft.core.particles.ParticleOptions p9,net.minecraft.core.particles.ParticleOptions p10,net.minecraft.util.random.WeightedList p11,net.minecraft.core.Holder p12){throw new UnsupportedOperationException();}
 @Override public void gameEvent(net.minecraft.core.Holder p0,net.minecraft.world.phys.Vec3 p1,net.minecraft.world.level.gameevent.GameEvent.Context p2){throw new UnsupportedOperationException();}
-@Override public java.lang.String gatherChunkSourceStats(){throw new UnsupportedOperationException();}
+
 @Override public net.minecraft.world.ticks.LevelTickAccess getBlockTicks(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.chunk.ChunkSource getChunkSource(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.entity.LevelEntityGetter getEntities(){throw new UnsupportedOperationException();}
@@ -116,7 +122,7 @@ public final class VanillaBlockLandingOracle {
 @Override public net.minecraft.world.level.storage.LevelData.RespawnData getRespawnData(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.scores.Scoreboard getScoreboard(){throw new UnsupportedOperationException();}
 @Override public int getSeaLevel(){throw new UnsupportedOperationException();}
-@Override public net.minecraft.core.Holder getUncachedNoiseBiome(int p0,int p1,int p2){throw new UnsupportedOperationException();}
+@Override public net.minecraft.core.Holder getUncachedBiome(int p0,int p1,int p2){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.border.WorldBorder getWorldBorder(){throw new UnsupportedOperationException();}
 @Override public void levelEvent(net.minecraft.world.entity.Entity p0,int p1,net.minecraft.core.BlockPos p2,int p3){throw new UnsupportedOperationException();}
 @Override public void playSeededSound(net.minecraft.world.entity.Entity p0,net.minecraft.world.entity.Entity p1,net.minecraft.core.Holder p2,net.minecraft.sounds.SoundSource p3,float p4,float p5,long p6){throw new UnsupportedOperationException();}
@@ -132,6 +138,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
     }
     static final class Living extends net.minecraft.world.entity.decoration.ArmorStand {
@@ -139,6 +147,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
         @Override public Fallsounds getFallSounds(){d.query("fall-sounds");return new Fallsounds(SoundEvents.GENERIC_SMALL_FALL,SoundEvents.GENERIC_BIG_FALL);}
     }
@@ -147,6 +157,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
         @Override public Fallsounds getFallSounds(){d.query("fall-sounds");return new Fallsounds(SoundEvents.GENERIC_SMALL_FALL,SoundEvents.GENERIC_BIG_FALL);}
         @Override public GameType gameMode(){return GameType.SURVIVAL;}
@@ -156,6 +168,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
         @Override public Fallsounds getFallSounds(){d.query("fall-sounds");return new Fallsounds(SoundEvents.GENERIC_SMALL_FALL,SoundEvents.GENERIC_BIG_FALL);}
     }
@@ -164,6 +178,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
         @Override public Fallsounds getFallSounds(){d.query("fall-sounds");return new Fallsounds(SoundEvents.GENERIC_SMALL_FALL,SoundEvents.GENERIC_BIG_FALL);}
     }
@@ -172,6 +188,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
         @Override public Fallsounds getFallSounds(){d.query("fall-sounds");return new Fallsounds(SoundEvents.GENERIC_SMALL_FALL,SoundEvents.GENERIC_BIG_FALL);}
     }
@@ -180,6 +198,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
     }
     static final class Tnt extends net.minecraft.world.entity.item.PrimedTnt {
@@ -187,6 +207,8 @@ public final class VanillaBlockLandingOracle {
         @Override public boolean causeFallDamage(double distance,float multiplier,DamageSource source){return d.damage(distance,multiplier,source);}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return d.flag("suppress");}
         @Override public DamageSources damageSources(){d.query("entity-sources");return d.sources;}
+        @Override public boolean isSilent(){return false;}
+        @Override public void playSound(Holder<SoundEvent> s,float volume,float pitch){d.entitySound(s.value(),volume,pitch);}
         @Override public void playSound(SoundEvent s,float volume,float pitch){d.entitySound(s,volume,pitch);}
     }
     static final class Occupant extends Marker {
@@ -195,14 +217,14 @@ public final class VanillaBlockLandingOracle {
     }
     static void export(Path dir)throws Exception {
         VanillaCollisionOracle.main(new String[]{"generate",dir.toString()});VanillaMovementRegistryOracle.export(dir);
-        var definitions=new JsonObject();var metadata=new JsonArray();var base=FarmlandBlock.class.getDeclaredField("baseBlock");base.setAccessible(true);var sound=BlockBehaviour.class.getDeclaredField("soundType");sound.setAccessible(true);
-        var owners=Set.of(Block.class,HayBlock.class,HoneyBlock.class,SlimeBlock.class,PowderSnowBlock.class,PointedDripstoneBlock.class,FarmlandBlock.class,TurtleEggBlock.class);
-        for(var block:BuiltInRegistries.BLOCK){var owner=block.getClass().getMethod("fallOn",Level.class,BlockState.class,BlockPos.class,Entity.class,double.class).getDeclaringClass();if(!owners.contains(owner))throw new AssertionError(owner);var bounce=block.getClass().getMethod("bounceOn",Level.class,BlockState.class,BlockPos.class,Entity.class,double.class).getDeclaringClass();if(bounce!=Block.class&&bounce!=ShelfMushroomBlock.class)throw new AssertionError(bounce);var entry=new JsonObject();entry.addProperty("fall",owner.getSimpleName());entry.addProperty("bounce",bounce==ShelfMushroomBlock.class);if(owner==FarmlandBlock.class)entry.addProperty("base",BuiltInRegistries.BLOCK.getKey((Block)base.get(block)).toString());if(owner==HoneyBlock.class){var type=(SoundType)sound.get(block);entry.addProperty("volume",String.format("%08x",Float.floatToIntBits(type.getVolume())));entry.addProperty("pitch",String.format("%08x",Float.floatToIntBits(type.getPitch())));if(type.getFallSound()!=SoundEvents.HONEY_BLOCK_FALL)throw new AssertionError();}definitions.add(BuiltInRegistries.BLOCK.getKey(block).toString(),entry);}
+        var definitions=new JsonObject();var metadata=new JsonArray();var base=FarmlandBlock.class.getDeclaredField("baseBlock");base.setAccessible(true);
+        var owners=Set.of(Block.class,HayBlock.class,HoneyBlock.class,SlimeBlock.class,PowderSnowBlock.class,PointedDripstoneBlock.class,IcicleBlock.class,FarmlandBlock.class,TurtleEggBlock.class);
+        for(var block:BuiltInRegistries.BLOCK){var owner=block.getClass().getMethod("fallOn",Level.class,BlockState.class,BlockPos.class,Entity.class,double.class).getDeclaringClass();if(!owners.contains(owner))throw new AssertionError(owner);var bounce=block.getClass().getMethod("bounceOn",Level.class,BlockState.class,BlockPos.class,Entity.class,double.class).getDeclaringClass();if(bounce!=Block.class&&bounce!=ShelfMushroomBlock.class)throw new AssertionError(bounce);var entry=new JsonObject();entry.addProperty("fall",owner.getSimpleName());entry.addProperty("bounce",bounce==ShelfMushroomBlock.class);if(owner==FarmlandBlock.class)entry.addProperty("base",BuiltInRegistries.BLOCK.getKey((Block)base.get(block)).toString());if(owner==HoneyBlock.class){var type=world.lookupOrThrow(Registries.BLOCK_SOUND_SET).getOrThrow(block.defaultBlockState().getSounds().orElseThrow()).value();entry.addProperty("volume",String.format("%08x",Float.floatToIntBits(type.volume())));entry.addProperty("pitch",String.format("%08x",Float.floatToIntBits(type.pitch())));if(type.fallSound().orElseThrow().value()!=honeyFall())throw new AssertionError();}definitions.add(BuiltInRegistries.BLOCK.getKey(block).toString(),entry);}
         for(var state:Block.BLOCK_STATE_REGISTRY){var row=new JsonObject();row.addProperty("id",Block.getId(state));row.addProperty("name",BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());metadata.add(row);}
         Files.writeString(dir.resolve("landing-definitions.json"),definitions.toString());Files.writeString(dir.resolve("landing-states.json"),metadata.toString());
     }
     public static void main(String[] args)throws Exception {
-        net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();Path dir=Path.of(args[1]);if(args[0].equals("export")){export(dir);return;}
+        net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();world=VanillaGameplayFactsExporter.loadWorld();Path dir=Path.of(args[1]);if(args[0].equals("export")){export(dir);return;}
         var allocator=Class.forName("sun.misc.Unsafe");var field=allocator.getDeclaredField("theUnsafe");field.setAccessible(true);unsafe=field.get(null);allocate=allocator.getMethod("allocateInstance",Class.class);var dimensions=Entity.class.getDeclaredField("dimensions");dimensions.setAccessible(true);
         var kinds=new Class<?>[]{Other.class,Living.class,Human.class,Undead.class,Reptile.class,Flying.class,Item.class,Tnt.class};
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var lines=Files.lines(dir.resolve("inputs.txt"))){for(var line:(Iterable<String>)lines::iterator){
