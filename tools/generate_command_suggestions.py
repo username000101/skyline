@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Generate crates/horizon-client/src/lan/command_suggestions.rs: the argument
-nodes of vanilla's command tree that have a custom suggestion provider, and
-the provider's network name (ClientboundCommandsPacket sends it; the commands
-report does not). The list comes from VanillaCommandSuggestionsExporter run
-against the pinned client jar:
+nodes with custom providers and their literal payloads. Run via version_port.py regen.
 
   javac --release 25 -proc:none -sourcepath mods/horizon/src/test/java -cp CLIENT_CP \\
       -d BUILD mods/horizon/src/test/java/dev/horizonlab/parity/VanillaCommandSuggestionsExporter.java
@@ -11,9 +8,33 @@ against the pinned client jar:
   generate_command_suggestions.py suggestions.tsv
 """
 import argparse
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def providers(lines):
+    rows = {}
+    for line in lines:
+        path, data = line.split("\t", 1)
+        value = json.loads(data)
+        kind = value["type"]
+        literal = kind == "minecraft:literal"
+        expected = {"type", "values"} if literal else {"type"}
+        values = value.get("values")
+        if (not path or path in rows or not isinstance(kind, str) or not kind
+                or value.keys() != expected or literal and (
+                    not isinstance(values, list) or not all(isinstance(v, str) for v in values))):
+            raise ValueError(f"duplicate path or unsupported suggestion at {path}: {data}")
+        rows[path] = (kind, values)
+    return rows
+
+
+def quote(text):
+    if any(ord(c) < 32 for c in text):
+        raise ValueError(f"unsupported control character in {text!r}")
+    return json.dumps(text, ensure_ascii=False)
 
 
 def main():
@@ -21,7 +42,7 @@ def main():
     parser.add_argument("tsv", type=Path)
     parser.add_argument("--out", type=Path, default=ROOT / "crates/horizon-client/src/lan/command_suggestions.rs")
     args = parser.parse_args()
-    rows = sorted(tuple(line.split("\t")) for line in args.tsv.read_text().splitlines() if line.strip())
+    rows = providers(args.tsv.read_text(encoding="utf-8").splitlines())
     if len(rows) < 50:
         raise SystemExit(f"only {len(rows)} nodes")
     lines = [
@@ -32,9 +53,15 @@ def main():
         "",
         "pub const SUGGESTIONS: &[(&str, &str)] = &[",
     ]
-    lines += [f'    ("{path}", "{provider}"),' for path, provider in rows]
+    for path, (kind, _) in sorted(rows.items()):
+        lines.append(f"    ({quote(path)}, {quote(kind)}),")
+    lines += ["];", "", "// Pending integration with the protocol 779 command codec.",
+              "#[allow(dead_code)]", "pub const LITERAL_SUGGESTIONS: &[(&str, &[&str])] = &["]
+    for path, (_, values) in sorted(rows.items()):
+        if values is not None:
+            lines.append(f"    ({quote(path)}, &[{', '.join(map(quote, values))}]),")
     lines += ["];", ""]
-    args.out.write_text("\n".join(lines))
+    args.out.write_text("\n".join(lines), encoding="utf-8")
     print(f"wrote {len(rows)} nodes to {args.out}")
 
 

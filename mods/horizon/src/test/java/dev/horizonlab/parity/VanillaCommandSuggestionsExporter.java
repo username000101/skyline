@@ -1,39 +1,31 @@
 package dev.horizonlab.parity;
 
-import com.mojang.brigadier.tree.ArgumentCommandNode;
-import com.mojang.brigadier.tree.CommandNode;
-import java.io.PrintWriter;
+import com.google.gson.JsonObject;
+import java.io.BufferedWriter;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.synchronization.SuggestionProviders;
 
-/**
- * Lists the argument nodes of vanilla's full command tree (Commands with
- * CommandSelection.ALL, the tree the commands report shows) that carry a
- * custom suggestion provider, with the provider's network name
- * (SuggestionProviders.getName: ask_server unless it is one of the named
- * client-side providers). ClientboundCommandsPacket sends that name; the
- * report does not include it. One line per node: the path of node names
- * from the root, space separated, a tab, the provider id.
- */
+/** Keep the complete serialized provider, including ordered literal values. */
 public final class VanillaCommandSuggestionsExporter {
-    public static void main(String[] args) throws Exception {
-        ParityData.init();
-        Commands commands = new Commands(Commands.CommandSelection.ALL, Commands.createValidationContext(ParityData.lookup));
-        try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[0])))) {
-            walk(commands.getDispatcher().getRoot(), "", out);
+    private static void visit(JsonObject node, String path, BufferedWriter out) throws IOException {
+        if (node.has("custom_suggestion")) {
+            out.write(path + "\t" + node.get("custom_suggestion"));
+            out.newLine();
+        }
+        if (node.has("children")) {
+            for (var entry : node.getAsJsonObject("children").entrySet()) {
+                var child = path.isEmpty() ? entry.getKey() : path + " " + entry.getKey();
+                visit(entry.getValue().getAsJsonObject(), child, out);
+            }
         }
     }
 
-    static void walk(CommandNode<CommandSourceStack> node, String path, PrintWriter out) {
-        for (CommandNode<CommandSourceStack> child : node.getChildren()) {
-            String childPath = path.isEmpty() ? child.getName() : path + " " + child.getName();
-            if (child instanceof ArgumentCommandNode<CommandSourceStack, ?> arg && arg.getCustomSuggestions() != null) {
-                out.println(childPath + "\t" + SuggestionProviders.getName(arg.getCustomSuggestions()));
-            }
-            walk(child, childPath, out);
+    public static void main(String[] args) throws Exception {
+        var tree = VanillaCommandTreeExporter.tree(Commands.CommandSelection.ALL);
+        try (var out = Files.newBufferedWriter(Path.of(args[0]))) {
+            visit(tree, "", out);
         }
     }
 }
