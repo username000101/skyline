@@ -38,9 +38,10 @@ the dense tick 21 peak but produced many unused paths on later ticks.
 slots in game. The movement filter cut dense preparations by 54.5%.
 [Adaptive scheduling](scheduler-25e028a.md) uses the cutoffs for initial
 placement and then compares measured work within each dimension.
-Long dense fixtures diverge even on the archived serial build. Track
-that divergence and validate real worlds and other CPUs before widening
-dispatch. Keep terrain masks and swept candidates opt-in.
+[Long runs and adaptive terrain](soak-a81f053.md) cover the fixture RNG
+fix and verified grounded movement across 3000 ticks. The scheduler now
+tests section-local masks between AI trials. Keep swept entity candidates
+experimental and validate real worlds and other CPUs before widening dispatch.
 The [initial audit](audit.md)
 and [entity and terrain audit](parallelism.md) cover the inherited paths.
 The [benchmark runner](benchmarks.md) collects and compares four suites.

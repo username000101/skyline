@@ -4,6 +4,23 @@ The [runner](../../tools/skyline_bench.py) uses Python 3.10+ and Cargo.
 Run from the repository root. On Windows with uv, replace `python3` with
 `uv run --no-project python` or use the Python executable from `uv python find`.
 
+## Long mob runs
+
+Use fresh output directories and prepared resources. Run verification
+and timing separately. Both commands compare a forced ordered run with
+adaptive runs in fresh processes, with two 3000-tick repeats per process.
+
+```sh
+python3 tools/skyline_soak.py target/skyline/geo-audit --audit --workers 8 4
+python3 tools/skyline_soak.py target/skyline/geo-time --workers 8 4
+```
+
+Defaults are factory, 6000 initial mobs, seed 1234, 20 warmup ticks and
+spawning off. Change workload with `--scene`, `--population`, `--ticks`
+and `--repeats`. Both modes compare the final hash, population and
+contact and machinery counters. Audit also checks every trajectory hash
+and enables scheduler verification. See [results and scope](soak-a81f053.md).
+
 ## Collect and compare
 
 ```sh

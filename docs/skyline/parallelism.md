@@ -43,7 +43,10 @@ Workers write separate masks. The server checks the live sweep, world
 change cursor, border and entity contacts before accepting a result.
 The global control invalidates every mask on any chunk mutation.
 [Local mode](factory-125e441.md) checks section identity for each cached
-chunk and feet height, including mid-turn writes. Only the benchmark opts in.
+chunk and feet height, including mid-turn writes. The [scheduler](soak-a81f053.md)
+can try local masks while holding the AI plan fixed. A pass builds at most
+`max(64, rows / 8)` new masks. An incomplete sweep uses the ordered resolver.
+The grid belongs to one game with a fixed collision registry.
 
 The [living environment trial](ticks-17d2cfd.md) uses the same snapshot
 scope to batch water and lava depths, eye immersion, fire contact and
