@@ -10,6 +10,14 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_nav_comparison_catches_moved_searches_with_equal_totals(self):
+        control = dict(nav_reused=[0, 0], path_counts=[[32, 30], [0, 0]], tick_samples_ns=[[1], [1]])
+        trial = dict(control, nav_reused=[8, 3])
+        self.assertEqual(skyline_soak.check_navigation([control], [trial]), 11)
+        trial["path_counts"] = [[0, 0], [32, 30]]
+        with self.assertRaisesRegex(ValueError, "hit counts"):
+            skyline_soak.check_navigation([control], [trial])
+
     def test_repeated_overruns_exclude_isolated_stalls_and_exact_budget(self):
         samples = [[90, 51, 52, 200], [50, 100, 54, 35]]
         tail = skyline_soak.tail_profile(

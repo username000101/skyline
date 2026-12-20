@@ -47,6 +47,21 @@ def check(raw, ticks, repeats, audit, reference):
     return reference
 
 
+def check_navigation(control, candidate):
+    reused = 0
+    for before, after in zip(control, candidate, strict=True):
+        bench.require(before["path_counts"] == after["path_counts"],
+                      "Navigation request or hit counts diverged")
+        for row in (before, after):
+            counts = row["nav_reused"]
+            bench.require(len(counts) == len(row["tick_samples_ns"]) and
+                          all(type(c) is int and c >= 0 for c in counts),
+                          "Invalid navigation samples")
+        bench.require(not any(before["nav_reused"]), "Control reused navigation checks")
+        reused += sum(after["nav_reused"])
+    return reused
+
+
 def matched_pushes(control, candidate):
     """Compare only ticks where the candidate dispatched the final sweep."""
     selected = [(old, new) for (old, _), (new, active) in zip(control, candidate, strict=True)
@@ -87,6 +102,8 @@ def main():
                         help="Also compare forced pair planning on the first worker count")
     parser.add_argument("--compare-pushes", action="store_true",
                         help="Hold pair planning on and compare ordered and parallel final pushes")
+    parser.add_argument("--compare-nav", action="store_true",
+                        help="Compare ground request preparation and block-change checks with fixed jobs")
     parser.add_argument("--scene", choices=["factory", "contacts", "flat"], default="factory")
     parser.add_argument("--population", type=int, default=6000)
     parser.add_argument("--ticks", type=int, default=3000)
@@ -95,8 +112,9 @@ def main():
     args = parser.parse_args()
     if args.convoy and args.scene != "factory":
         parser.error("--convoy requires factory")
-    if (args.compare_pairs or args.compare_pushes) and (args.workers[0] < 4 or args.population < 1024):
-        parser.error("Contact comparisons require at least four workers and 1024 mobs")
+    if (args.compare_pairs or args.compare_pushes or args.compare_nav) and (
+            args.workers[0] < 4 or args.population < 1024):
+        parser.error("Job comparisons require at least four workers and 1024 mobs")
     if min(args.workers + [args.ticks, args.population]) < 1 or args.repeats < 2:
         parser.error("Use positive sizes and at least two repeats")
     exe = bench.build("mobs")
@@ -105,6 +123,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     reference = None
     push_control = None
+    nav_control = None
     runs = [("ordered", args.workers[0], None)]
     if args.compare_pairs or args.compare_pushes:
         # Hold AI and terrain off in both timing arms. Audit runs use
@@ -114,21 +133,30 @@ def main():
         if args.compare_pushes:
             runs.append(("serial-pushes", args.workers[0], True))
         runs.append(("pairs", args.workers[0], True))
+    if args.compare_nav:
+        runs.extend((mode, args.workers[0], True) for mode in ("legacy-nav", "batch-nav"))
     runs.extend(("verify" if args.audit else "adaptive", n, None) for n in args.workers)
     for mode, workers, pairs in runs:
         ordered = mode == "ordered"
         scheduler = None if ordered or pairs is not None else mode
-        if args.audit and not ordered:
+        nav_arm = mode in ("legacy-nav", "batch-nav")
+        if args.audit and not ordered and not nav_arm:
             scheduler = "verify"
         name = f"{mode}-{workers}"
         raw = bench.run_once(exe, "mobs", bench.lab.RESOURCES, workers, scene=args.scene,
                              population=args.population, ticks=args.ticks, repeats=args.repeats,
                              audit=args.audit, ordered=ordered, serial_grid=ordered,
                              indexed_hits=True, scheduler=scheduler, convoy=args.convoy, pairs=pairs,
-                             serial_pushes=mode == "serial-pushes")
+                             serial_pushes=mode == "serial-pushes", legacy_nav=mode == "legacy-nav",
+                             paths=("filtered-verify" if args.audit else "filtered") if nav_arm else None)
         report = dict(metadata, ordered=ordered, workers=workers, raw=raw)
         (args.output / f"{name}.json").write_text(json.dumps(report), encoding="utf-8")
         reference = check(raw, args.ticks, args.repeats, args.audit, reference)
+        if mode == "legacy-nav":
+            nav_control = raw["repeats_detail"]
+        if mode == "batch-nav":
+            reused = check_navigation(nav_control, raw["repeats_detail"])
+            print("Reused navigation checks", reused, flush=True)
         pushes = [p for row in raw["repeats_detail"] for p in row["final_pushes"]]
         shared = sum(active for _, active in pushes)
         if mode == "pairs" and args.compare_pushes:
