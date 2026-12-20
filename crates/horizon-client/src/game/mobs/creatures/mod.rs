@@ -257,6 +257,10 @@ pub(super) struct Creatures {
     #[cfg(feature = "mob-tick-bench")]
     pub(super) pair_override: Option<bool>,
     #[cfg(feature = "mob-tick-bench")]
+    pub(super) serial_pushes: bool,
+    #[cfg(feature = "mob-tick-bench")]
+    pub(super) push_sample: (u64, bool),
+    #[cfg(feature = "mob-tick-bench")]
     pub(super) last_dispatch: &'static str,
     pub projectiles: horizon_client::join_seq::JoinList<Projectile, false>,
     /// The entities a family tells the mods ticked, kept between ticks
@@ -1510,6 +1514,10 @@ impl Game<'_> {
         #[cfg(feature = "mob-tick-bench")]
         let sweeps = self.creatures.parallel_sweeps;
         #[cfg(feature = "mob-tick-bench")]
+        let force_pairs = self.creatures.pair_override == Some(true);
+        #[cfg(not(feature = "mob-tick-bench"))]
+        let force_pairs = false;
+        #[cfg(feature = "mob-tick-bench")]
         let verify = self.creatures.scheduler_mode == Some("verify");
         #[cfg(not(feature = "mob-tick-bench"))]
         let verify = false;
@@ -1572,7 +1580,7 @@ impl Game<'_> {
                     |rows| {
                         if fuse {
                             grid.rebuild_indexed(rows, &mut index);
-                            if use_pairs {
+                            if use_pairs && (force_pairs || grid.crowded()) {
                                 grid.prepare_pairs(rows, verify);
                             }
                             #[cfg(feature = "mob-tick-bench")]

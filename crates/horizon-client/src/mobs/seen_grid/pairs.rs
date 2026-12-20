@@ -53,6 +53,11 @@ impl Pairs {
 }
 
 impl SeenGrid {
+    /// Sparse columns already make the ordered query cheap.
+    pub fn crowded(&self) -> bool {
+        self.active_lists != 0 && self.cell_of.len() / self.active_lists >= 8
+    }
+
     pub fn prepare_pairs(&mut self, rows: &[Seen], verify: bool) {
         let mut plan = std::mem::take(&mut self.pairs);
         plan.active = false;

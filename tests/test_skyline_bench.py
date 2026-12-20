@@ -10,6 +10,14 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_serial_push_control_rejects_worker_activity(self):
+        row = dict(hash="same", entities=100, trajectory=[], tick_samples_ns=[[1]],
+                   final_pushes=[[1000, True]])
+        raw = dict(repeat_seeds=True, deterministic=True, audit=False, serial_pushes=True,
+                   repeats_detail=[row, row])
+        with self.assertRaisesRegex(ValueError, "final push"):
+            skyline_soak.check(raw, 1, 2, False, None)
+
     def test_convoy_requires_real_traffic_and_planned_queries(self):
         traffic = dict(meetings=10, crossings=0, blocked=2)
         row = dict(hash="same", entities=100, trajectory=[], tick_samples_ns=[[1]] * 32,

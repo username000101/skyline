@@ -6318,6 +6318,31 @@ mod push_tests {
             .map(|id| Mob::new(id, kind.clone(), Vec3::ZERO, 0.0))
             .collect()
     }
+
+    #[test]
+    fn independent_push_batches_preserve_rounding_sync_and_missing_targets() {
+        let mut actors = mobs(1024);
+        let mut queued = PendingPushes::default();
+        for x in [1.0e16, -1.0e16, 0.125] {
+            for id in (0..1100).step_by(2) {
+                queued.push(id, Vec3::new(x, 0.25, -x));
+            }
+        }
+        for m in &mut actors {
+            m.needs_sync = false;
+        }
+        assert!(queued.finish_unique(actors.iter_mut(), 4));
+        for m in &actors {
+            if m.id.is_multiple_of(2) {
+                assert_eq!(m.velocity, Vec3::new(0.125, 0.75, -0.125));
+                assert!(m.needs_sync);
+            } else {
+                assert_eq!(m.velocity, Vec3::ZERO);
+                assert!(!m.needs_sync);
+            }
+        }
+        assert!(queued.is_empty());
+    }
     /// A crowd tick: each mob takes its pushes, then pushes every other
     /// mob (and the player, and hisses now and then); then all take theirs.
     fn crowd_tick(
@@ -8135,6 +8160,38 @@ mod hidden_speed_mob_tick_tests {
 }
 
 mod projectile_damage;
+
+impl PendingPushes {
+    /// Final sweep after retention only. The caller has proved distinct
+    /// identities. Missing targets retire here, never at a mid-turn pause.
+    pub fn finish_unique<'a>(&mut self, mobs: impl Iterator<Item = &'a mut Mob>, lanes: usize) -> bool {
+        let parallel = lanes >= 4 && self.list.is_empty() && self.by_mob.len() >= 256;
+        if parallel {
+            // JoinList touches stay on the owner thread. Lend only disjoint
+            // motion fields. Each target reads its immutable queue in order.
+            let mut fields: Vec<_> = mobs
+                .map(|m| (m.id, &mut m.velocity, &mut m.needs_sync))
+                .collect();
+            let queues = &self.by_mob;
+            crate::parallel::par_chunks_mut_on(&mut fields, 128, lanes.min(8), |chunk| {
+                for (id, velocity, sync) in chunk {
+                    if let Some(pushes) = queues.get(id) {
+                        for &v in pushes {
+                            **velocity = velocity.add_vector(v);
+                        }
+                        **sync = true;
+                    }
+                }
+            });
+        } else {
+            for m in mobs {
+                apply_mob_pushes(m, self);
+            }
+        }
+        self.clear();
+        parallel
+    }
+}
 
 pub fn apply_mob_pushes(m: &mut Mob, pending: &mut PendingPushes) {
     // Entity.push(x, y, z) sets needsSync.

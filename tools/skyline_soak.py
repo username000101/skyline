@@ -31,6 +31,12 @@ def check(raw, ticks, repeats, audit, reference):
             bench.require(type(hits) is int and hits >= 0 and
                           bool(hits) == (raw["pair_override"] and bool(row["shared_collision_grids"])),
                           "Unexpected contact planning activity")
+        if "serial_pushes" in raw:
+            samples = row["final_pushes"]
+            bench.require(len(samples) == ticks and all(
+                type(ns) is int and ns >= 0 and type(shared) is bool
+                and (not shared or not raw["serial_pushes"]) for ns, shared in samples
+            ), "Invalid final push samples")
         state = (row["hash"], row["entities"], path, row.get("contacts"), row.get("factory"))
         if reference is None:
             reference = state
@@ -48,6 +54,8 @@ def main():
     parser.add_argument("--convoy", action="store_true", help="Drive opposing streams across factory seams")
     parser.add_argument("--compare-pairs", action="store_true",
                         help="Also compare forced pair planning on the first worker count")
+    parser.add_argument("--compare-pushes", action="store_true",
+                        help="Hold pair planning on and compare ordered and parallel final pushes")
     parser.add_argument("--scene", choices=["factory", "contacts", "flat"], default="factory")
     parser.add_argument("--population", type=int, default=6000)
     parser.add_argument("--ticks", type=int, default=3000)
@@ -56,8 +64,8 @@ def main():
     args = parser.parse_args()
     if args.convoy and args.scene != "factory":
         parser.error("--convoy requires factory")
-    if args.compare_pairs and (args.workers[0] < 4 or args.population < 1024):
-        parser.error("--compare-pairs requires at least four workers and 1024 mobs")
+    if (args.compare_pairs or args.compare_pushes) and (args.workers[0] < 4 or args.population < 1024):
+        parser.error("Contact comparisons require at least four workers and 1024 mobs")
     if min(args.workers + [args.ticks, args.population]) < 1 or args.repeats < 2:
         parser.error("Use positive sizes and at least two repeats")
     exe = bench.build("mobs")
@@ -66,11 +74,13 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     reference = None
     runs = [("ordered", args.workers[0], None)]
-    if args.compare_pairs:
+    if args.compare_pairs or args.compare_pushes:
         # Hold AI and terrain off in both timing arms. Audit runs use
         # verifying dispatch to check accepted candidates against live data.
-        if not args.audit:
+        if args.compare_pairs and not args.audit:
             runs.append(("grid", args.workers[0], False))
+        if args.compare_pushes:
+            runs.append(("serial-pushes", args.workers[0], True))
         runs.append(("pairs", args.workers[0], True))
     runs.extend(("verify" if args.audit else "adaptive", n, None) for n in args.workers)
     for mode, workers, pairs in runs:
@@ -82,15 +92,22 @@ def main():
         raw = bench.run_once(exe, "mobs", bench.lab.RESOURCES, workers, scene=args.scene,
                              population=args.population, ticks=args.ticks, repeats=args.repeats,
                              audit=args.audit, ordered=ordered, serial_grid=ordered,
-                             indexed_hits=True, scheduler=scheduler, convoy=args.convoy, pairs=pairs)
+                             indexed_hits=True, scheduler=scheduler, convoy=args.convoy, pairs=pairs,
+                             serial_pushes=mode == "serial-pushes")
         report = dict(metadata, ordered=ordered, workers=workers, raw=raw)
         (args.output / f"{name}.json").write_text(json.dumps(report), encoding="utf-8")
         reference = check(raw, args.ticks, args.repeats, args.audit, reference)
+        pushes = [p for row in raw["repeats_detail"] for p in row["final_pushes"]]
+        shared = sum(active for _, active in pushes)
+        if mode == "pairs" and args.compare_pushes:
+            bench.require(shared, "Workload did not dispatch any parallel pushes")
+        print("Shared final sweeps", shared, "of", len(pushes), flush=True)
         print(name, reference[0], "terrain moves", [r["terrain_moves"] for r in raw["repeats_detail"]],
               "pair queries", [r["pair_hits"] for r in raw["repeats_detail"]], flush=True)
         if not args.audit:
             samples = [s for row in raw["repeats_detail"] for s in row["tick_samples_ns"]]
             stats = bench.tick_stats(samples)
+            print("Final push mean ms", statistics.mean(ns for ns, _ in pushes) / 1e6)
             print("mean ms", statistics.mean(s[0] for s in samples) / 1e6,
                   {k: v for k, v in stats.items() if k != "worst"}, flush=True)
 

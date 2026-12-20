@@ -379,6 +379,7 @@ fn reset_fixture(
     game.dropped.clear();
     game.orbs.clear();
     game.creatures = Default::default();
+    game.creatures.serial_pushes = std::env::var_os("MOB_TICK_BENCH_SERIAL_PUSHES").is_some();
     game.creatures.pair_override = match std::env::var("MOB_TICK_BENCH_PAIRS").as_deref() {
         Ok("on") => Some(true),
         Ok("off") => Some(false),
@@ -757,6 +758,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         #[cfg(feature = "mob-turn-profile")]
         let mut details = Vec::with_capacity(config.ticks);
         let mut tick_samples = Vec::with_capacity(config.ticks);
+        let mut pushes = Vec::with_capacity(config.ticks);
         let started = Instant::now();
         for tick in 0..config.ticks {
             #[cfg(feature = "mob-turn-profile")]
@@ -801,6 +803,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
                 }
             }
             tick_samples.push(sample);
+            pushes.push(game.creatures.push_sample);
             path_counts.push(game.creatures.tick_grid.path_stats());
             if game.creatures.scheduler_mode.is_some() {
                 dispatch.push(game.creatures.last_dispatch);
@@ -818,6 +821,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         let (terrain_masks, terrain_moves) = game.creatures.tick_grid.terrain_stats();
         repeat_rows.push(json!({
             "tick_samples_ns": tick_samples,
+            "final_pushes": pushes,
             "trajectory": trajectory,
             "terrain_masks": terrain_masks,
             "path_counts": path_counts,
@@ -908,6 +912,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         "indexed_hits": game.creatures.indexed_hits,
         "scheduler": game.creatures.scheduler_mode,
         "pair_override": game.creatures.pair_override,
+        "serial_pushes": game.creatures.serial_pushes,
         "convoy": convoy,
         "scheduled_terrain": matches!(game.creatures.scheduler_mode, Some("adaptive" | "verify"))
             && game.creatures.terrain_motion.is_none(),

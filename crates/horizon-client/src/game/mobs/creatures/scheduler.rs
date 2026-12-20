@@ -132,6 +132,9 @@ impl Scheduler {
                 count,
                 lanes,
                 current,
+                // The first AI and damage bursts precede the regular
+                // contact trial. The freshly built grid checks density.
+                pairs: current != Plan::Ordered,
                 up: current != Plan::Pursuits,
                 remaining: SETTLE,
                 ..Self::default()
@@ -263,6 +266,23 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_start_can_drop_unprofitable_contacts_on_the_first_trial() {
+        let mut scheduler = Scheduler::default();
+        scheduler.choose(6000, 8);
+        assert!(scheduler.pairs());
+        for _ in 0..123 {
+            scheduler.choose(6000, 8);
+            let cost = if scheduler.pairs() {
+                40_000_000
+            } else {
+                30_000_000
+            };
+            scheduler.observe(6000, cost, (0, 0), 6000);
+        }
+        assert!(!scheduler.pairs());
+    }
 
     #[test]
     fn contacts_can_win_and_back_off_independently_of_terrain() {

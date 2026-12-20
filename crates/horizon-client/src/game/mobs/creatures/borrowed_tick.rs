@@ -1134,8 +1134,18 @@ impl Game<'_> {
                         .unwrap_or(true)
                 });
             }
-            for m in &mut mobs {
-                horizon_client::mobs::apply_mob_pushes(m, &mut pushes);
+            // Index construction uses first-insertion wins. Equal sizes
+            // prove unique ids as long as no callback replaced the roster.
+            let unique = state.grid_ready && positions.is_none() && index.len() == original_len;
+            #[cfg(feature = "mob-tick-bench")]
+            let unique = unique && !self.creatures.serial_pushes;
+            let lanes = if unique { horizon_client::parallel::lanes() } else { 1 };
+            #[cfg(feature = "mob-tick-bench")]
+            let start = std::time::Instant::now();
+            let _shared = pushes.finish_unique(mobs.iter_mut(), lanes);
+            #[cfg(feature = "mob-tick-bench")]
+            {
+                self.creatures.push_sample = (start.elapsed().as_nanos() as u64, _shared);
             }
         }
         crate::mobs::living::section_writes::finish();
