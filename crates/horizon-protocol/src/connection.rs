@@ -1237,8 +1237,8 @@ mod tests {
     }
 
     /// A published body for an older client is in that client's numbering: the rewriter reads it
-    /// under this release's id and what it makes goes back down. 1.21.4 numbers custom_payload one
-    /// up from 26.3.
+    /// under this release's id and what it makes goes back down. Exercise both equal and different
+    /// custom_payload IDs on the older wire.
     #[test]
     fn a_rewriter_reads_an_older_clients_published_payload() {
         use crate::packets::custom_payload::CustomPayload;
@@ -1255,37 +1255,41 @@ mod tests {
                 true
             }
         }
-        let version = crate::adapter::ServerVersion::V1_21_4;
-        let body = Clientbound::CustomPayload(CustomPayload {
-            channel: "test:small".into(),
-            data: vec![1, 2],
-        })
-        .encode();
-        let down = version
-            .clientbound_body_down(crate::State::Play, body)
+        use crate::adapter::ServerVersion;
+        assert_eq!(crate::ids::play::clientbound::CUSTOM_PAYLOAD, 25);
+        for (version, expected_id) in [(ServerVersion::V1_21_4, 25), (ServerVersion::V26_2, 24)] {
+            let body = Clientbound::CustomPayload(CustomPayload {
+                channel: "test:small".into(),
+                data: vec![1, 2],
+            })
+            .encode();
+            let down = version
+                .clientbound_body_down(crate::State::Play, body)
+                .unwrap();
+            let older_id = crate::buf::Reader::new(&down).varint().unwrap();
+            assert_eq!(older_id, expected_id);
+            let mut w = writer(false);
+            w.older_client = Some(Arc::new(crate::adapter::ClientSession::in_play(version)));
+            w.set_rewriter(Arc::new(Mark), None);
+            let prepared = w.contents(&down).unwrap();
+            let out = w.rewritten_contents(&prepared).unwrap().remove(0);
+            let threshold = if w.memory { None } else { w.threshold };
+            let body =
+                match crate::frame::body(&out, threshold, &mut crate::frame::Inflater::default())
+                    .unwrap()
+                {
+                    crate::frame::Body::Plain(start) => out[start..].to_vec(),
+                    crate::frame::Body::Inflated(body) => body,
+                };
+            let mut r = crate::buf::Reader::new(&body);
+            assert_eq!(r.varint().unwrap(), older_id);
+            let packet = Clientbound::decode(
+                crate::ids::play::clientbound::CUSTOM_PAYLOAD,
+                &body[body.len() - r.remaining()..],
+            )
             .unwrap();
-        let older_id = crate::buf::Reader::new(&down).varint().unwrap();
-        assert_ne!(older_id, crate::ids::play::clientbound::CUSTOM_PAYLOAD);
-        let mut w = writer(false);
-        w.older_client = Some(Arc::new(crate::adapter::ClientSession::in_play(version)));
-        w.set_rewriter(Arc::new(Mark), None);
-        let prepared = w.contents(&down).unwrap();
-        let out = w.rewritten_contents(&prepared).unwrap().remove(0);
-        let threshold = if w.memory { None } else { w.threshold };
-        let body = match crate::frame::body(&out, threshold, &mut crate::frame::Inflater::default())
-            .unwrap()
-        {
-            crate::frame::Body::Plain(start) => out[start..].to_vec(),
-            crate::frame::Body::Inflated(body) => body,
-        };
-        let mut r = crate::buf::Reader::new(&body);
-        assert_eq!(r.varint().unwrap(), older_id);
-        let packet = Clientbound::decode(
-            crate::ids::play::clientbound::CUSTOM_PAYLOAD,
-            &body[body.len() - r.remaining()..],
-        )
-        .unwrap();
-        assert!(matches!(packet, Clientbound::CustomPayload(p) if p.data == [1, 2, 7]));
+            assert!(matches!(packet, Clientbound::CustomPayload(p) if p.data == [1, 2, 7]));
+        }
     }
 
     /// A rewriter that turns an older client's published payload into another packet, whose

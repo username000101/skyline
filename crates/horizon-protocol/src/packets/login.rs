@@ -43,9 +43,9 @@ packet!(CookieRequest { key: String => Ident });
 
 packet_enum!(Clientbound, crate::ids::login::clientbound {
     Disconnect(Disconnect) = LOGIN_DISCONNECT,
-    Hello(Hello) = HELLO,
+    Hello(Hello) = KEY,
     LoginFinished(LoginFinished) = LOGIN_FINISHED,
-    Compression(Compression) = LOGIN_COMPRESSION,
+    Compression(Compression) = SETUP_COMPRESSION,
     CustomQuery(CustomQuery) = CUSTOM_QUERY,
     CookieRequest(CookieRequest) = COOKIE_REQUEST,
 });

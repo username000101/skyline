@@ -3952,9 +3952,9 @@ mod tests {
             });
             let sent = s.clientbound(&p.encode()).unwrap().unwrap();
             let mut r = Reader::new(&sent);
-            // block_update: 8 in both.
+            // block_update is 8 on the 26.2 wire and 9 in 26.4.1.
             assert_eq!(r.varint().unwrap(), 8);
-            match play::Clientbound::decode(8, r.rest()).unwrap() {
+            match play::Clientbound::decode(9, r.rest()).unwrap() {
                 play::Clientbound::BlockUpdate(b) => b.state,
                 other => panic!("{other:?}"),
             }

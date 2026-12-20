@@ -430,7 +430,7 @@ fn tracked_waypoint_bytes() {
         color: Some(0xFFFF_5555_u32 as i32),
         target: WaypointTarget::Block([1, -2, 300]),
     });
-    let mut expected = vec![141, 1, 0, 1];
+    let mut expected = vec![142, 1, 0, 1];
     expected.extend(1..=16u8);
     expected.push(17);
     expected.extend(b"minecraft:default");
@@ -438,7 +438,7 @@ fn tracked_waypoint_bytes() {
         1, 0xFF, 0x55, 0x55, 1, 1, 0xFE, 0xFF, 0xFF, 0xFF, 0x0F, 0xAC, 0x02,
     ]);
     assert_eq!(track.encode(), expected);
-    assert_eq!(Clientbound::decode(141, &expected[2..]).unwrap(), track);
+    assert_eq!(Clientbound::decode(142, &expected[2..]).unwrap(), track);
     for target in [
         WaypointTarget::Empty,
         WaypointTarget::Chunk([-3, 4]),
@@ -452,7 +452,7 @@ fn tracked_waypoint_bytes() {
             target,
         });
         let bytes = packet.encode();
-        assert_eq!(Clientbound::decode(141, &bytes[2..]).unwrap(), packet);
+        assert_eq!(Clientbound::decode(142, &bytes[2..]).unwrap(), packet);
     }
 }
 
@@ -466,7 +466,7 @@ fn tracked_waypoint_style_uses_identifier_rules() {
         w.string(style);
         w.bool(false);
         w.varint(0);
-        Clientbound::decode(141, &w.data)
+        Clientbound::decode(142, &w.data)
     };
     for style in ["bowtie", ":bowtie"] {
         let Clientbound::TrackedWaypoint(packet) = decode(style).unwrap() else {
@@ -1187,18 +1187,18 @@ fn post_effects_round_trips() {
 
 /// `ClientboundPlayerCombatEnterPacket` is a unit codec and
 /// `ClientboundPlayerCombatEndPacket` writes one VarInt duration: the wire
-/// bytes are the packet id (68, 67) and, for the end, the VarInt 301
+/// bytes are the packet id (69, 68) and, for the end, the VarInt 301
 /// (`0xAD 0x02`).
 #[test]
 fn player_combat_enter_and_end_round_trip() {
     let enter = Clientbound::PlayerCombatEnter(Empty);
-    assert_eq!(enter.encode(), [68]);
+    assert_eq!(enter.encode(), [69]);
     assert_eq!(
         Clientbound::decode(crate::ids::play::clientbound::PLAYER_COMBAT_ENTER, &[]).unwrap(),
         enter
     );
     let end = Clientbound::PlayerCombatEnd(PlayerCombatEnd { duration: 301 });
-    assert_eq!(end.encode(), [67, 0xAD, 0x02]);
+    assert_eq!(end.encode(), [68, 0xAD, 0x02]);
     assert_eq!(
         Clientbound::decode(
             crate::ids::play::clientbound::PLAYER_COMBAT_END,
@@ -1317,16 +1317,16 @@ fn update_attributes_encode_like_vanilla() {
         }],
     });
     let body = p.encode();
-    // The packet id (134) is a two-byte VarInt.
-    let mut expected = vec![134, 1, 5, 1, 1];
+    // The packet id (135) is a two-byte VarInt.
+    let mut expected = vec![135, 1, 5, 1, 1];
     expected.extend(0.0f64.to_be_bytes());
     expected.extend([1, 22]);
     expected.extend(b"minecraft:armor.helmet");
     expected.extend(3.0f64.to_be_bytes());
     expected.push(0);
     assert_eq!(body, expected);
-    assert_eq!(crate::ids::play::clientbound::UPDATE_ATTRIBUTES, 134);
-    assert_eq!(Clientbound::decode(134, &body[2..]).unwrap(), p);
+    assert_eq!(crate::ids::play::clientbound::UPDATE_ATTRIBUTES, 135);
+    assert_eq!(Clientbound::decode(135, &body[2..]).unwrap(), p);
 }
 
 #[test]
@@ -1410,9 +1410,9 @@ fn boss_event_round_trips() {
         },
     });
     let body = add.encode();
-    // Packet id 9, then the uuid, operation 0, and the property byte
+    // Packet id 10, then the uuid, operation 0, and the property byte
     // (darken 1, fog 4).
-    assert_eq!(body[0], 9);
+    assert_eq!(body[0], 10);
     assert_eq!(*body.last().unwrap(), 5);
     round_trip(add, Clientbound::encode, Clientbound::decode);
     round_trip(
