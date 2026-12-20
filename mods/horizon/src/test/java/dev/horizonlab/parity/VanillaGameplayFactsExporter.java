@@ -8,7 +8,16 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.sounds.SoundEvent;
+import net.minecraft.resources.RegistryDataLoader;
+import net.minecraft.server.RegistryLayer;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.tags.TagLoader;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
+import java.util.List;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.shapes.BooleanOp;
@@ -20,7 +29,21 @@ import net.minecraft.world.phys.shapes.Shapes;
  * vanilla data generator's component reports.
  */
 public final class VanillaGameplayFactsExporter {
-    private static JsonObject sound(SoundEvent event) {
+    static RegistryAccess loadWorld() {
+        var repo = ServerPacksSource.createVanillaTrustedRepository();
+        repo.reload();
+        repo.setSelected(List.of("vanilla"));
+        try (var resources = new MultiPackResourceManager(PackType.SERVER_DATA, repo.openAllSelected())) {
+            var layers = RegistryLayer.createRegistryAccess();
+            var tags = TagLoader.loadTagsForExistingRegistries(resources, layers.getLayer(RegistryLayer.STATIC));
+            var context = TagLoader.buildUpdatedLookups(layers.getAccessForLoading(RegistryLayer.WORLD), tags);
+            return RegistryDataLoader.load(resources, context, RegistryDataLoader.WORLD_REGISTRIES, Runnable::run).join();
+        }
+    }
+
+    private static JsonObject sound(java.util.Optional<net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent>> holder) {
+        if (holder.isEmpty()) return null;
+        var event = holder.get().value();
         var result = new JsonObject();
         result.addProperty("id", event.location().toString());
         return result;
@@ -29,6 +52,7 @@ public final class VanillaGameplayFactsExporter {
     /** Writes each state as it is read: the whole file (56 MB) never sits in memory. */
     private static void states(Gson gson, com.google.gson.stream.JsonWriter out) throws java.io.IOException {
         var level = EmptyBlockGetter.INSTANCE;
+        var sets = loadWorld().lookupOrThrow(Registries.BLOCK_SOUND_SET);
         for (var state : Block.BLOCK_STATE_REGISTRY) {
             var o = new JsonObject();
             var block = state.getBlock();
@@ -79,15 +103,15 @@ public final class VanillaGameplayFactsExporter {
             o.addProperty("jump_factor", block.getJumpFactor());
             o.addProperty("explosion_resistance", block.getExplosionResistance());
             o.addProperty("item", BuiltInRegistries.ITEM.getKey(block.asItem()).toString());
-            var sound = state.getSoundType();
+            var sound = state.getSounds().map(key -> sets.getOrThrow(key).value()).orElse(BlockSoundSet.EMPTY);
             var sounds = new JsonObject();
-            sounds.addProperty("volume", sound.getVolume());
-            sounds.addProperty("pitch", sound.getPitch());
-            sounds.add("break", sound(sound.getBreakSound()));
-            sounds.add("step", sound(sound.getStepSound()));
-            sounds.add("place", sound(sound.getPlaceSound()));
-            sounds.add("hit", sound(sound.getHitSound()));
-            sounds.add("fall", sound(sound.getFallSound()));
+            sounds.addProperty("volume", sound.volume());
+            sounds.addProperty("pitch", sound.pitch());
+            sounds.add("break", sound(sound.breakSound()));
+            sounds.add("step", sound(sound.stepSound()));
+            sounds.add("place", sound(sound.placeSound()));
+            sounds.add("hit", sound(sound.hitSound()));
+            sounds.add("fall", sound(sound.fallSound()));
             o.add("sound", sounds);
             gson.toJson(o, out);
         }
