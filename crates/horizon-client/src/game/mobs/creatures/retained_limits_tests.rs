@@ -191,6 +191,8 @@ fn repeated_producer_panic_has_bounded_batches() {
                     .unwrap()
                     .clone();
                 let mut mob = Mob::new(9000, zombie, Vec3::new(1.0, 80.0, 0.5), 0.0);
+                // Manual insertion bypasses the allocator used by egg drops.
+                game.next_entity = game.next_entity.max(mob.id + 1);
                 mob.on_ground = true;
                 mob.ai.speed = 0.2;
                 game.mobs.push(mob);
@@ -588,6 +590,8 @@ fn successful_mixed_producers_are_bounded_behind_a_repeatedly_failing_consumer()
                     mob.no_ai = true;
                     game.mobs.push(mob);
                 }
+                // Keep generated item ids above the 16 chickens and two pigs.
+                game.next_entity = game.next_entity.max(116);
                 let mut ages = Vec::new();
                 let mut peak_batches = 0;
                 let mut accepted_eggs = 0;
