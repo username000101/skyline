@@ -1,4 +1,4 @@
-//! Fixes of 1.21.6 to 26.3 (keys 4424 to 5016).
+//! Fixes of 1.21.6 to 26.4.1 (keys 4424 to 5138).
 use super::dynamic::{
     as_bool, as_double, as_float, as_int, as_long, as_str, as_string, boolean, empty_map, int_list,
     namespaced, remove, rename, rename_and_fix, set, stream, string, update,
@@ -234,6 +234,27 @@ pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
                 }
             },
         );
+    }));
+    out.push((key(5116, 0), move_noise_biomes));
+    out.push((key(5122, 0), |cx| {
+        cx.each_out(Ty::Chunk, blending_data_5122)
+    }));
+    out.push((key(5123, 0), |cx| {
+        cx.each_out(Ty::FluidName, |v| {
+            if let Some(name) = as_str(Some(v)) {
+                match namespaced(&name).as_str() {
+                    "minecraft:flowing_water" => *v = string("minecraft:water"),
+                    "minecraft:flowing_lava" => *v = string("minecraft:lava"),
+                    _ => {}
+                }
+            }
+        });
+    }));
+    out.push((key(5125, 0), |cx| {
+        cx.each(Ty::DataComponents, default_component_sound_remainder)
+    }));
+    out.push((key(5138, 0), |cx| {
+        cx.each(Ty::Chunk, clear_level_chunk_heightmaps)
     }));
 }
 
@@ -1049,4 +1070,156 @@ fn merge_terrain_chunk_status(cx: &mut Cx) {
             }
         }
     });
+}
+
+// ------------------------------------------------------------------ 5116, 5122, 5125, 5138
+
+fn move_noise_biomes(cx: &mut Cx) {
+    const WITHOUT_BIOMES: [&str; 4] = [
+        "minecraft:empty",
+        "minecraft:structure_starts",
+        "minecraft:structure_references",
+        "minecraft:noise_biomes",
+    ];
+    const ALL_STATUSES: [&str; 11] = [
+        "minecraft:empty",
+        "minecraft:structure_starts",
+        "minecraft:structure_references",
+        "minecraft:noise_biomes",
+        "minecraft:biomes",
+        "minecraft:terrain",
+        "minecraft:features",
+        "minecraft:initialize_light",
+        "minecraft:light",
+        "minecraft:spawn",
+        "minecraft:full",
+    ];
+    cx.each(Ty::Chunk, |c| {
+        if let Some(Tag::List(sections)) = c.get_mut("sections") {
+            for s in sections {
+                if let Some(biomes) = remove(s, "biomes") {
+                    set(s, "noise_biomes", biomes);
+                }
+            }
+        }
+        rename_and_fix(c, "Status", "status", |v| {
+            let s = namespaced(&as_string(Some(&v), ""));
+            if s == "minecraft:biomes" {
+                Some(string("minecraft:noise_biomes"))
+            } else {
+                Some(v)
+            }
+        });
+        rename(c, "below_zero_retrogen", "retrogen");
+        let status = namespaced(&as_string(c.get("status"), "minecraft:empty"));
+        let has_biomes = !WITHOUT_BIOMES.contains(&status.as_str());
+        if let Some(mut retrogen) = c.get("retrogen").cloned() {
+            let target = namespaced(&as_string(retrogen.get("target_status"), "minecraft:empty"));
+            let mut rerun = Vec::new();
+            let mut started = false;
+            for st in ALL_STATUSES {
+                if started || (has_biomes && st == "minecraft:biomes") {
+                    rerun.push(string(st));
+                }
+                if st == target {
+                    break;
+                }
+                if st == status {
+                    started = true;
+                }
+            }
+            if has_biomes {
+                set(c, "status", string("minecraft:noise_biomes"));
+            }
+            set(&mut retrogen, "statuses_to_rerun", Tag::List(rerun));
+            set(&mut retrogen, "has_below_zero_retrogen", boolean(true));
+            set(c, "retrogen", retrogen);
+        } else if has_biomes {
+            set(c, "status", string("minecraft:noise_biomes"));
+            set(
+                c,
+                "retrogen",
+                Tag::compound([
+                    (
+                        "statuses_to_rerun",
+                        Tag::List(vec![string("minecraft:biomes")]),
+                    ),
+                    ("target_status", string(&status)),
+                ]),
+            );
+        }
+    });
+}
+
+fn blending_data_5122(c: &mut Tag) {
+    remove(c, "blending_data");
+    let overworld = c
+        .get("__context")
+        .and_then(|ctx| as_str(ctx.get("dimension")))
+        .is_some_and(|d| d == "minecraft:overworld");
+    let Some(status) = c.get("status") else {
+        return;
+    };
+    if !overworld {
+        return;
+    }
+    const SKIP: [&str; 5] = [
+        "minecraft:empty",
+        "minecraft:structure_starts",
+        "minecraft:structure_references",
+        "minecraft:noise_biomes",
+        "minecraft:biomes",
+    ];
+    let status = namespaced(&as_string(Some(status), "empty"));
+    let blending = |height: i32, min_y: i32| {
+        Tag::compound([
+            ("min_section", Tag::Int(min_y >> 4)),
+            ("max_section", Tag::Int((min_y + height) >> 4)),
+        ])
+    };
+    if !SKIP.contains(&status.as_str()) {
+        set(c, "blending_data", blending(384, -64));
+    } else if let Some(retrogen) = c.get("retrogen") {
+        let target = namespaced(&as_string(retrogen.get("target_status"), "empty"));
+        if !SKIP.contains(&target.as_str()) {
+            if as_bool(retrogen.get("has_below_zero_retrogen"), false) {
+                set(c, "blending_data", blending(256, 0));
+            } else {
+                set(c, "blending_data", blending(384, -64));
+            }
+        }
+    }
+}
+
+fn default_component_sound_remainder(c: &mut Tag) {
+    if let Some(eq) = c.get_mut("minecraft:equippable") {
+        if eq.get("equip_sound").is_none() {
+            set(
+                eq,
+                "equip_sound",
+                string("minecraft:item.armor.equip_generic"),
+            );
+        }
+        if eq.get("shearing_sound").is_none() {
+            set(eq, "shearing_sound", string("minecraft:item.shears.snip"));
+        }
+    }
+    if let Some(cons) = c.get_mut("minecraft:consumable")
+        && cons.get("sound").is_none()
+    {
+        set(cons, "sound", string("minecraft:entity.generic.eat"));
+    }
+}
+
+fn clear_level_chunk_heightmaps(c: &mut Tag) {
+    if let Some(h) = c.get_mut("Heightmaps") {
+        for key in [
+            "WORLD_SURFACE",
+            "OCEAN_FLOOR",
+            "MOTION_BLOCKING",
+            "MOTION_BLOCKING_NO_LEAVES",
+        ] {
+            remove(h, key);
+        }
+    }
 }
