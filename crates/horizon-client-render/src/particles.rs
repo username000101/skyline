@@ -189,6 +189,10 @@ enum Behaviour {
     FallingDust {
         rot_speed: f32,
     },
+    Freezing {
+        rot_speed: f32,
+        landed: bool,
+    },
     DragonBreath {
         hit_ground: bool,
     },
@@ -2124,6 +2128,31 @@ impl ParticleEngine {
                 q.size_curve = Size::GrowIn;
                 q.behaviour = Behaviour::FallingDust { rot_speed };
                 q.set = set;
+                q
+            }
+            // FreezingParticle.Provider / FreezingParticle: random sprite from
+            // the set, jittered slow motion, decaying roll and 20 ticks left
+            // once it lands.
+            T::Freezing => {
+                let sprite = self.sprite_from_set_index(set);
+                let mut q = Particle::moving(r, ty, p, v);
+                q.velocity = [
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01),
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01 * 0.25),
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01),
+                ];
+                q.gravity = 0.125;
+                q.friction = 1.0;
+                q.size *= 0.9f32 * 0.9f32;
+                let base = (32.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
+                q.lifetime = (base as f32 * 0.9).max(10.0) as i32;
+                let rot_speed = (r.next_float() - 0.5) * 0.1;
+                q.roll = rot_speed * 5.0;
+                q.sprite = sprite;
+                q.behaviour = Behaviour::Freezing {
+                    rot_speed,
+                    landed: false,
+                };
                 q
             }
             T::Smoke
@@ -4458,6 +4487,29 @@ impl ParticleEngine {
                 p.move_by(level, p.velocity);
                 p.velocity[1] -= f64::from(0.003f32);
                 p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
+            }
+            Behaviour::Freezing { rot_speed, landed } => {
+                p.previous = p.position;
+                let age = p.age;
+                p.age += 1;
+                if age >= p.lifetime {
+                    p.removed = true;
+                    return;
+                }
+                p.o_roll = p.roll;
+                p.roll += std::f32::consts::PI
+                    * rot_speed
+                    * 2.0
+                    * horizon_core::jmath::exp(f64::from(p.age as f32 / -8.0)) as f32;
+                let mut landed = landed;
+                if p.on_ground && !landed {
+                    p.lifetime = p.age + 20;
+                    landed = true;
+                }
+                p.move_by(level, p.velocity);
+                p.velocity[1] -= f64::from(0.003f32);
+                p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
+                p.behaviour = Behaviour::Freezing { rot_speed, landed };
             }
             Behaviour::SquidInk => {
                 // SimpleAnimatedParticle.tick, then SquidInkParticle's.
