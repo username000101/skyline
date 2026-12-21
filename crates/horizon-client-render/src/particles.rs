@@ -2198,15 +2198,14 @@ impl ParticleEngine {
                     _ => {
                         // WhiteAshParticle.Provider draws the motion.
                         let pr = &mut self.random;
-                        let xa =
-                            f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1;
+                        let rand_dir = |pr: &mut LegacyRandom| 2.0 * pr.next_float() - 1.0;
+                        let xa = f64::from(rand_dir(pr)) * -1.9 * f64::from(rand_dir(pr)) * 0.1;
                         let ya = f64::from(pr.next_float())
                             * -0.5
                             * f64::from(pr.next_float())
                             * 0.1
                             * 5.0;
-                        let za =
-                            f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1;
+                        let za = f64::from(rand_dir(pr)) * -1.9 * f64::from(rand_dir(pr)) * 0.1;
                         ([0.1, -0.1, 0.1], 1.0, 0.0, 20, 0.0125, false, [xa, ya, za])
                     }
                 };
@@ -2562,7 +2561,14 @@ impl ParticleEngine {
                 }
                 if matches!(
                     ty,
-                    T::DrippingObsidianTear | T::FallingObsidianTear | T::LandingObsidianTear
+                    T::DrippingObsidianTear
+                        | T::FallingObsidianTear
+                        | T::LandingObsidianTear
+                        | T::DrippingLava
+                        | T::FallingLava
+                        | T::LandingLava
+                        | T::DrippingDripstoneLava
+                        | T::FallingDripstoneLava
                 ) {
                     q.light = Light::Block15;
                 }
@@ -4457,6 +4463,7 @@ impl ParticleEngine {
                         for c in &mut p.velocity {
                             *c *= f;
                         }
+                        p.age += 1;
                     }
                 }
                 p.behaviour = Behaviour::Leaves {
