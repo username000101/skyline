@@ -4,6 +4,7 @@ use super::placement::{PlacementContext, PlacementQueryError};
 use super::{DecodeError, Object, density::identifier, integer, optional, required};
 use crate::{
     block_properties::{BlockProperty, BoundBlockProperty},
+    heightmap::HeightmapType,
     registry::BlockStateId,
 };
 use horizon_core::geometry::Direction;
@@ -57,6 +58,7 @@ pub trait PredicateBlockResolver {
 pub enum BlockPredicate {
     True,
     Unobstructed,
+    BelowHeightmap(HeightmapType),
     WouldSurvive {
         state: BlockStateId,
         offset: [i32; 3],
@@ -128,6 +130,14 @@ impl BlockPredicate {
             required(&object, "type")?.get(),
         )?)?;
         match kind.as_str() {
+            "minecraft:below_heightmap" => {
+                let name: String = serde_json::from_str(required(&object, "heightmap")?.get())?;
+                HeightmapType::ALL
+                    .into_iter()
+                    .find(|kind| kind.name() == name)
+                    .map(Self::BelowHeightmap)
+                    .ok_or(DecodeError::Field("heightmap"))
+            }
             "minecraft:would_survive" => Ok(Self::WouldSurvive {
                 state: blocks
                     .ok_or(DecodeError::Field("predicate block state registry"))?
@@ -281,6 +291,9 @@ impl BlockPredicate {
         }
         *remaining -= 1;
         match self {
+            Self::BelowHeightmap(kind) => {
+                Ok(position[1] < world.height(*kind, position[0], position[2])?)
+            }
             Self::WouldSurvive { state, offset } => world.block_survives(
                 *state,
                 std::array::from_fn(|i| position[i].wrapping_add(offset[i])),
@@ -373,4 +386,45 @@ fn offset(raw: &RawValue) -> Result<[i32; 3], DecodeError> {
         return Err(DecodeError::Field("predicate offset"));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod heightmap_tests {
+    use super::*;
+    use crate::worldgen::anchor::WorldGenerationContext;
+
+    #[test]
+    fn mushroom_height_filter_excludes_the_height_itself() {
+        struct Column;
+        impl PlacementContext for Column {
+            fn generation(&self) -> WorldGenerationContext {
+                WorldGenerationContext::new(-64, 384, 63)
+            }
+            fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+                Ok(-64)
+            }
+            fn height(
+                &mut self,
+                kind: HeightmapType,
+                x: i32,
+                z: i32,
+            ) -> Result<i32, PlacementQueryError> {
+                if kind == HeightmapType::MotionBlocking && (x, z) == (-17, 32) {
+                    Ok(76)
+                } else {
+                    Err(PlacementQueryError::Unavailable)
+                }
+            }
+        }
+        let filter = BlockPredicate::from_json(
+            r#"{"type":"minecraft:below_heightmap","heightmap":"MOTION_BLOCKING"}"#,
+        )
+        .unwrap();
+        assert!(filter.test(&mut Column, [-17, 75, 32]).unwrap());
+        assert!(!filter.test(&mut Column, [-17, 76, 32]).unwrap());
+        assert_eq!(
+            filter.test(&mut Column, [0, 75, 32]),
+            Err(PlacementQueryError::Unavailable)
+        );
+    }
 }
