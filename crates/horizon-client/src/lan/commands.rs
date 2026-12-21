@@ -169,7 +169,7 @@ impl CommandTree {
         &self,
         level: u8,
         dedicated: bool,
-        builtin: &Builtin,
+        _builtin: &Builtin,
         extra: &Value,
         features: &[String],
         registry: &crate::gamerules::RuleRegistry,
@@ -267,7 +267,9 @@ impl CommandTree {
                 queue.push_back(*target);
             }
         }
-        let argument_types = builtin.get("minecraft:command_argument_type");
+        // The local codec shares a canonical table with the dispatcher. The
+        // report's protocol IDs are version-specific and cannot index it.
+        let argument_types = horizon_protocol::packets::play::ARGUMENT_TYPES;
         let out = order
             .iter()
             .map(|&n| {
@@ -284,8 +286,10 @@ impl CommandTree {
                         .and_then(|t| ids[*t]),
                     name: node.name.clone(),
                     parser: node.parser.as_ref().map(|(parser, props)| {
-                        let id = argument_types.and_then(|t| t.id(parser)).unwrap_or(0);
-                        (id, properties(parser, props))
+                        match argument_types.iter().position(|name| *name == parser) {
+                            Some(id) => (id as i32, properties(parser, props)),
+                            None => (0, Vec::new()),
+                        }
                     }),
                     suggestions: node.suggestions.clone(),
                 }
@@ -355,12 +359,7 @@ fn fill(
             restricted: required > 0,
             children: Vec::new(),
             redirect: redirect(child),
-            parser: argument.then(|| {
-                (
-                    child["parser"].as_str().unwrap_or_default().to_owned(),
-                    child["properties"].clone(),
-                )
-            }),
+            parser: argument.then(|| local_parser(child)),
             suggestions: if argument {
                 // A mod's argument type the client does not know asks the server, like a vanilla
                 // argument whose provider is `ask_server`; vanilla's own providers are the
@@ -409,7 +408,36 @@ fn redirect(node: &Value) -> Option<Vec<String>> {
     dead_end.then(Vec::new)
 }
 
-/// ArgumentTypeInfo.serializeToNetwork for the report's properties.
+/// Normalize structured reports for the shared local dispatcher.
+fn local_parser(node: &Value) -> (String, Value) {
+    let arg = &node["argument"];
+    let Some(name) = arg["type"].as_str() else {
+        // Mods and session commands still supply the original report format.
+        return (
+            node["parser"].as_str().unwrap_or_default().to_owned(),
+            node["properties"].clone(),
+        );
+    };
+    let parser = match name {
+        "minecraft:bool" => "brigadier:bool",
+        "minecraft:float" => "brigadier:float",
+        "minecraft:double" => "brigadier:double",
+        "minecraft:integer" => "brigadier:integer",
+        "minecraft:long" => "brigadier:long",
+        "minecraft:word" | "minecraft:quoted_string" | "minecraft:greedy_string" => {
+            let mode = match name {
+                "minecraft:quoted_string" => "phrase",
+                "minecraft:greedy_string" => "greedy",
+                _ => "word",
+            };
+            return ("brigadier:string".into(), serde_json::json!({"type": mode}));
+        }
+        other => other,
+    };
+    (parser.into(), arg.clone())
+}
+
+/// Encode the canonical local parser properties.
 fn properties(parser: &str, p: &Value) -> Vec<u8> {
     let mut w = Writer::new();
     let flags = |w: &mut Writer| {
@@ -454,11 +482,13 @@ fn properties(parser: &str, p: &Value) -> Vec<u8> {
             _ => 0,
         }),
         "minecraft:entity" => {
-            let single = u8::from(p["amount"] == "single");
-            let players = u8::from(p["type"] == "players");
+            let single = u8::from(p["amount"] == "single" || p["single_result"] == true);
+            let players = u8::from(p["type"] == "players" || p["players_only"] == true);
             w.u8(single | players << 1);
         }
-        "minecraft:score_holder" => w.u8(u8::from(p["amount"] == "multiple")),
+        "minecraft:score_holder" => {
+            w.u8(u8::from(p["amount"] == "multiple" || p["multiple"] == true))
+        }
         "minecraft:time" => w.i32(p["min"].as_i64().unwrap_or(0) as i32),
         "minecraft:resource"
         | "minecraft:resource_key"
@@ -504,6 +534,33 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn structured_arguments_use_local_parser_ids_and_payloads() {
+        let tree = CommandTree {
+            root: serde_json::json!({"type":"root","children":{
+                "players":{"type":"argument","argument":{"type":"minecraft:entity","players_only":true,"single_result":true}},
+                "targets":{"type":"argument","argument":{"type":"minecraft:score_holder","multiple":true}},
+                "text":{"type":"argument","argument":{"type":"minecraft:greedy_string"}},
+                "amount":{"type":"argument","argument":{"type":"minecraft:integer","min":1}}
+            }}),
+        };
+        let packet = tree.packet(4, false, &Builtin::default());
+        for (name, parser, bytes) in [
+            ("players", "minecraft:entity", vec![3]),
+            ("targets", "minecraft:score_holder", vec![1]),
+            ("text", "brigadier:string", vec![2]),
+            ("amount", "brigadier:integer", vec![1, 0, 0, 0, 1]),
+        ] {
+            let node = packet.nodes.iter().find(|n| n.name == name).unwrap();
+            let (id, data) = node.parser.as_ref().unwrap();
+            assert_eq!(
+                horizon_protocol::packets::play::ARGUMENT_TYPES[*id as usize],
+                parser
+            );
+            assert_eq!(data, &bytes);
+        }
     }
 
     #[test]
