@@ -582,13 +582,16 @@ impl LargeDripstoneFeature {
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
-        if kind(&object)? != "minecraft:large_dripstone" {
-            return Err(DecodeError::Field("large dripstone type"));
-        }
         let registry = bindings.registry();
-        let dripstone = registry
-            .default_state("minecraft:dripstone_block")
-            .ok_or(DecodeError::Field("dripstone block"))?;
+        let base = match kind(&object)?.as_str() {
+            "minecraft:large_speleothem" => {
+                block_state(bindings, required(&object, "base_block")?)?
+            }
+            "minecraft:large_dripstone" => registry
+                .default_state("minecraft:dripstone_block")
+                .ok_or(DecodeError::Field("dripstone block"))?,
+            _ => return Err(DecodeError::Field("large speleothem type")),
+        };
         let pointed = registry
             .default_state("minecraft:pointed_dripstone")
             .ok_or(DecodeError::Field("pointed dripstone"))?;
@@ -600,7 +603,7 @@ impl LargeDripstoneFeature {
         Ok(Self {
             speleothem: Speleothem::new(
                 bindings,
-                dripstone,
+                base,
                 pointed,
                 decoder.block_set(required(&object, "replaceable_blocks")?)?,
             )?,
