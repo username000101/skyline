@@ -123,10 +123,11 @@ skipping a loaded farm's simulation.
 The phases track workstreams. Simulation experiments are already in
 progress alongside measurement. Current priority order follows.
 
-1. **Port readiness.** Keep the 26.3 reference runnable while fixing
-   the 26.4.1 exporters, command representation, packet flows, registry
-   IDs and save migration in the [candidate](version-ports.md). Regenerate
-   and run parity against the target before accepting its baseline.
+1. **Port readiness.** The 26.4.1 [candidate](version-ports.md) can
+   prepare resources and open a disposable single-player world. Keep the
+   26.3 reference runnable while validating the external command codec,
+   packet flows, registry IDs, save migration and seeded generation.
+   Run target parity before accepting a new baseline.
 2. **Revalidate performance.** Compare serial and adaptive trajectories
    within each version. Revisit ticks 157–230, the first 355 ticks and
    the complete convoy. Check chunk generation on fixed seeds and
