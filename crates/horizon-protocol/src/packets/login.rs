@@ -66,6 +66,158 @@ packet_enum!(Serverbound, crate::ids::login::serverbound {
     CookieResponse(CookieResponse) = COOKIE_RESPONSE,
 });
 
+/// Client-side option negotiation. The 779 acknowledgment still uses the
+/// previous framing. Earlier adapters and in-process servers use the local codec.
+#[derive(Default)]
+pub struct ClientOptions {
+    pending: Option<i32>,
+}
+
+impl ClientOptions {
+    /// Receives through changes of framing. The caller acknowledges a local
+    /// LoginFinished. The external form must be acknowledged before switching.
+    pub fn receive(&mut self, c: &mut crate::connection::Connection) -> crate::Result<Clientbound> {
+        use crate::ids::login::{clientbound as cb, serverbound as sb};
+        let native =
+            !c.is_memory() && c.writer.server_version() == crate::adapter::ServerVersion::Current;
+        loop {
+            let (id, payload) = c.recv()?;
+            if !native {
+                return Clientbound::decode(id, &payload);
+            }
+            match id {
+                cb::SETUP_COMPRESSION => {
+                    let Clientbound::Compression(p) = Clientbound::decode(id, &payload)? else {
+                        unreachable!()
+                    };
+                    self.pending = Some(p.threshold);
+                }
+                cb::APPLY_OPTIONS => {
+                    let [flags] = payload.as_slice() else {
+                        return Err(crate::Error::new("invalid connection options"));
+                    };
+                    self.apply(c, *flags, sb::OPTIONS_APPLIED)?;
+                }
+                cb::LOGIN_FINISHED => {
+                    if let Ok(packet) = Clientbound::decode(id, &payload) {
+                        return Ok(packet);
+                    }
+                    let (&flags, body) = payload
+                        .split_last()
+                        .ok_or_else(|| crate::Error::new("missing login options"))?;
+                    let packet = Clientbound::decode(id, body)?;
+                    self.apply(c, flags, sb::LOGIN_ACKNOWLEDGED)?;
+                    c.reader.protocol_779 = true;
+                    return Ok(packet);
+                }
+                // A Horizon LAN host can send the local LoginFinished already
+                // framed for compression. Only accept that exact packet.
+                0 | 7.. if self.pending.is_some() => {
+                    if id == 0
+                        && let Ok(packet) = Clientbound::decode(id, &payload)
+                    {
+                        return Ok(packet);
+                    }
+                    let threshold = self.pending.take().unwrap();
+                    let mut frame = crate::buf::Writer::new();
+                    frame.varint(id);
+                    frame.bytes(&payload);
+                    let body = match crate::frame::body(
+                        &frame.data,
+                        usize::try_from(threshold).ok(),
+                        &mut crate::frame::Inflater::default(),
+                    )? {
+                        crate::frame::Body::Plain(at) => frame.data[at..].to_vec(),
+                        crate::frame::Body::Inflated(data) => data,
+                    };
+                    let mut r = crate::buf::Reader::new(&body);
+                    if r.varint()? != cb::LOGIN_FINISHED {
+                        return Err(crate::Error::new("unexpected compressed login packet"));
+                    }
+                    let packet = Clientbound::decode(cb::LOGIN_FINISHED, r.rest())?;
+                    c.set_compression(threshold);
+                    return Ok(packet);
+                }
+                _ => return Clientbound::decode(id, &payload),
+            }
+        }
+    }
+
+    fn apply(
+        &mut self,
+        c: &mut crate::connection::Connection,
+        flags: u8,
+        ack: i32,
+    ) -> crate::Result<()> {
+        if flags & !2 != 0 {
+            return Err(crate::Error::new("unsupported login options"));
+        }
+        let threshold = if flags & 2 != 0 {
+            Some(
+                self.pending
+                    .take()
+                    .ok_or_else(|| crate::Error::new("missing compression threshold"))?,
+            )
+        } else {
+            None
+        };
+        let mut w = crate::buf::Writer::new();
+        w.varint(ack);
+        c.send(&w.data)?;
+        if let Some(t) = threshold {
+            c.set_compression(t);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+    use crate::connection::Connection;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    #[test]
+    fn acknowledge_before_switching_compression() {
+        for separate in [false, true] {
+            let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+            let stream = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+            let peer = socket.accept().unwrap().0;
+            for side in [&stream, &peer] {
+                side.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            }
+            let mut client = Connection::from_stream(stream).unwrap();
+            let mut server = Connection::from_stream(peer).unwrap();
+            server.send(&[3, 1]).unwrap();
+            if separate {
+                server.send(&[6, 2]).unwrap();
+                server.set_compression(1);
+            }
+            let mut finish = vec![2];
+            finish.extend([0; 16]);
+            finish.extend([1, b'A', 0]);
+            finish.extend([0; 16]);
+            finish.push(if separate { 0 } else { 2 });
+            server.send(&finish).unwrap();
+            let mut options = ClientOptions::default();
+            assert!(matches!(
+                options.receive(&mut client).unwrap(),
+                Clientbound::LoginFinished(_)
+            ));
+            if separate {
+                server.reader.threshold = None;
+                assert_eq!(server.recv().unwrap(), (5, vec![]));
+                server.set_compression(1);
+            }
+            assert_eq!(server.recv().unwrap(), (3, vec![]));
+            server.set_compression(1);
+            client.send(&[7, 42]).unwrap();
+            assert_eq!(server.recv().unwrap(), (7, vec![42]));
+        }
+    }
+}
+
 // Generated retained-allocation traversals; regenerate with protocol-retained-gen.
 
 // End generated retained traversals.

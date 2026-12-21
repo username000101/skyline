@@ -71,9 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .encode(),
     )?;
+    let mut options = login::ClientOptions::default();
     loop {
-        let (id, payload) = c.recv()?;
-        match login::Clientbound::decode(id, &payload)? {
+        match options.receive(&mut c)? {
             login::Clientbound::Compression(p) => c.set_compression(p.threshold),
             login::Clientbound::LoginFinished(p) => {
                 println!(
@@ -81,7 +81,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     p.profile.name,
                     horizon_protocol::crypto::uuid_string(p.profile.uuid)
                 );
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())?;
+                if !c.reader.protocol_779() {
+                    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())?;
+                }
                 break;
             }
             login::Clientbound::Disconnect(p) => return Err(p.reason_json.into()),

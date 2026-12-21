@@ -138,6 +138,7 @@ pub struct ConnReader {
     buffer: Vec<u8>,
     start: usize,
     end: usize,
+    pub(crate) protocol_779: bool,
     inflater: frame::Inflater,
     decrypt: Option<Cfb8>,
     pub threshold: Option<usize>,
@@ -332,6 +333,7 @@ impl Connection {
                 buffer: Vec::new(),
                 start: 0,
                 end: 0,
+                protocol_779: false,
                 inflater: frame::Inflater::default(),
                 decrypt: None,
                 threshold: None,
@@ -453,6 +455,11 @@ enum Next {
     Partial(usize),
 }
 impl ConnReader {
+    /// Set only after the external server has negotiated the new login layout.
+    pub fn protocol_779(&self) -> bool {
+        self.protocol_779
+    }
+
     fn header(&self) -> Result<Option<(usize, usize)>> {
         let bytes = &self.buffer[self.start..self.end];
         if !self.memory {

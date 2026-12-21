@@ -1463,15 +1463,17 @@ fn login_once(
     )
     .map_err(e)?;
     let mut rate_limited: Option<crate::auth::JoinError> = None;
+    let mut login_options = login::ClientOptions::default();
     let profile = loop {
-        let (id, payload) = c.recv().map_err(e)?;
-        match login::Clientbound::decode(id, &payload).map_err(e)? {
+        match login_options.receive(&mut c).map_err(e)? {
             login::Clientbound::Compression(p) => c.set_compression(p.threshold),
             login::Clientbound::LoginFinished(p) => {
                 // handleLoginFinished: the configuration listener takes over.
                 reached.store(Reached::LoggedIn as u8, Ordering::Release);
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-                    .map_err(e)?;
+                if !c.reader.protocol_779() {
+                    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                        .map_err(e)?;
+                }
                 break Some(p.profile);
             }
             login::Clientbound::Disconnect(p) => {
