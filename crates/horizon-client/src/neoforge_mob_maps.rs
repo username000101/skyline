@@ -95,7 +95,7 @@ const GIFT_PROFESSIONS: [&str; 13] = [
 /// `WorkAtComposter.COMPOSTABLE_ITEMS`.
 const COMPOSTABLES: [&str; 2] = ["minecraft:wheat_seeds", "minecraft:beetroot_seeds"];
 
-/// `SoundEvents.EMPTY`'s id: the happy ghast's silent imitation.
+/// Legacy silent sound for packs that register it explicitly.
 const EMPTY_SOUND: &str = "minecraft:intentionally_empty";
 
 /// `VillagerHostilesSensor.ACCEPTABLE_DISTANCE_FROM_HOSTILES`.
@@ -238,16 +238,9 @@ pub fn vanilla_layer(kind: Kind) -> BTreeMap<String, Value> {
                 ))
             })
             .collect(),
-        Kind::ParrotImitations => vanilla_species()
-            .filter_map(|(s, id)| {
-                let sound = parrot::imitation(s)?;
-                let sound = if sound.is_empty() {
-                    EMPTY_SOUND.to_owned()
-                } else {
-                    full_id(sound)
-                };
-                Some((id, json!({ "sound": sound })))
-            })
+        Kind::ParrotImitations => parrot::IMITATIONS
+            .into_iter()
+            .map(|(id, sound)| (full_id(id), json!({ "sound": full_id(sound) })))
             .collect(),
         Kind::VillagerTypes => crate::mobs::finalize::BIOME_VILLAGER_TYPES
             .iter()
@@ -311,8 +304,9 @@ static VANILLA_DISTANCES: LazyLock<HashMap<String, f32>> = LazyLock::new(|| {
         .collect()
 });
 static VANILLA_IMITATIONS: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
-    vanilla_species()
-        .filter_map(|(species, id)| Some((local_id(&id).to_owned(), parrot::imitation(species)?)))
+    parrot::IMITATIONS
+        .into_iter()
+        .map(|(id, sound)| (id.to_owned(), sound))
         .collect()
 });
 static VANILLA: LazyLock<Arc<NeoForgeMobMaps>> = LazyLock::new(Default::default);
@@ -458,6 +452,19 @@ mod tests {
             assert!(decode_frequency(&raw(text)).is_err(), "{text}");
         }
     }
+    #[test]
+    fn parrot_seed_uses_target_registry_even_without_a_species_variant() {
+        let map = vanilla_layer(Kind::ParrotImitations);
+        assert!(!map.contains_key("minecraft:happy_ghast"));
+        for id in ["ender_dragon", "frostbite"] {
+            assert_eq!(
+                map[&format!("minecraft:{id}")]["sound"],
+                format!("minecraft:entity.parrot.imitate.{id}")
+            );
+            assert!(NeoForgeMobMaps::vanilla().parrot_imitation(id).is_some());
+        }
+    }
+
     #[test]
     fn exact_type_overrides_and_removed_vanilla_fallback_are_world_local() {
         let mut first = NeoForgeMobMaps::default();
