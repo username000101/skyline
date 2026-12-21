@@ -186,9 +186,6 @@ pub(super) fn advancements(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>>
     Ok(w.data)
 }
 
-/// `brigadier:string`, the same id in 26.2 and 26.3.
-const STRING_PARSER: i32 = 5;
-
 /// Each argument node's parser in the client's numbering (`ids`). A parser the client lacks, or a registry
 /// argument naming a registry it lacks (`absent`, e.g. `/time`'s `minecraft:world_clock` for 1.21.11), becomes
 /// a string (a greedy one on a node nothing follows, a word otherwise) whose suggestions the client asks the
@@ -200,39 +197,7 @@ pub(super) fn commands(
     absent: impl Fn(&str) -> bool,
     payload: &[u8],
 ) -> Result<Vec<u8>> {
-    let mut tree = play::Commands::read(&mut Reader::new(payload))?;
-    for node in &mut tree.nodes {
-        let Some((parser, props)) = &node.parser else {
-            continue;
-        };
-        let lacks_registry = match play::ArgumentProperties::decode(*parser, props) {
-            Ok(play::ArgumentProperties::Registry(name)) => absent(&if name.contains(':') {
-                name
-            } else {
-                format!("minecraft:{name}")
-            }),
-            _ => false,
-        };
-        match ids
-            .command_argument_type
-            .down(*parser)
-            .filter(|_| !lacks_registry)
-        {
-            Some(old) => {
-                if let Some(p) = &mut node.parser {
-                    p.0 = old;
-                }
-            }
-            None => {
-                let kind = if node.children.is_empty() { 2 } else { 0 };
-                node.parser = Some((STRING_PARSER, vec![kind]));
-                node.suggestions = Some("minecraft:ask_server".into());
-            }
-        }
-    }
-    let mut w = Writer::new();
-    play::Commands::write(&tree, &mut w);
-    Ok(w.data)
+    super::legacy_commands::commands_down(ids, absent, payload)
 }
 
 /// Map decorations in 26.2's `map_decoration_type` numbering; one it lacks isn't drawn.
@@ -435,36 +400,42 @@ mod tests {
                 name: if kind == 0 { String::new() } else { "x".into() },
                 parser,
                 suggestions: None,
+                literal_suggestions: Vec::new(),
             };
         let uuid = play::ARGUMENT_TYPES
             .iter()
             .position(|&n| n == "minecraft:uuid")
             .unwrap() as i32;
+        let integer = play::ARGUMENT_TYPES
+            .iter()
+            .position(|&n| n == "minecraft:integer")
+            .unwrap() as i32;
         let tree = play::Commands {
             nodes: vec![
                 node(0, vec![1, 2], None),
                 node(2, vec![], Some((uuid, vec![]))),
-                node(2, vec![], Some((3, vec![0]))), // brigadier:integer, no bounds
+                node(2, vec![], Some((integer, vec![0]))), // minecraft:integer, no bounds
             ],
             root: 0,
         };
         let mut w = Writer::new();
         play::Commands::write(&tree, &mut w);
         let body = commands(ids(), |_| false, &w.data).unwrap();
-        let out = play::Commands::read(&mut Reader::new(&body)).unwrap();
-        let uuid_down = ids().command_argument_type.down(uuid);
-        match uuid_down {
-            // uuid is new in 26.3: a greedy string asking the server.
-            None => {
-                assert_eq!(out.nodes[1].parser, Some((STRING_PARSER, vec![2])));
-                assert_eq!(
-                    out.nodes[1].suggestions.as_deref(),
-                    Some("minecraft:ask_server")
-                );
-            }
-            Some(old) => assert_eq!(out.nodes[1].parser.as_ref().unwrap().0, old),
+        let args = super::super::legacy_commands::decode_pre_779(ids(), &body).unwrap();
+        // `minecraft:uuid` is 61 in 26.3 (59 in 26.4.1).
+        match ids().command_argument_type.down(61) {
+            None => assert_eq!(
+                args[0],
+                (
+                    super::super::legacy_commands::STRING_PARSER_26_3,
+                    vec![2],
+                    Some("minecraft:ask_server".into())
+                )
+            ),
+            Some(old) => assert_eq!(args[0], (old, vec![], None)),
         }
-        assert_eq!(out.nodes[2].parser, Some((3, vec![0])));
+        // brigadier:integer is id 3 in 26.2 and 26.3.
+        assert_eq!(args[1], (3, vec![0], None));
     }
 
     #[test]
@@ -491,6 +462,7 @@ mod tests {
             },
             parser,
             suggestions: None,
+            literal_suggestions: Vec::new(),
         };
         let tree = play::Commands {
             nodes: vec![
@@ -505,17 +477,18 @@ mod tests {
         // A 1.21.11 client has no world_clock registry: its `commands` packet failed with
         // "Registry minecraft:world_clock not found" and the login ended.
         let body = commands(ids(), |r| r == "minecraft:world_clock", &w.data).unwrap();
-        let out = play::Commands::read(&mut Reader::new(&body)).unwrap();
-        assert_eq!(out.nodes[1].parser, Some((STRING_PARSER, vec![2])));
+        let args = super::super::legacy_commands::decode_pre_779(ids(), &body).unwrap();
         assert_eq!(
-            out.nodes[1].suggestions.as_deref(),
-            Some("minecraft:ask_server")
+            args[0],
+            (
+                super::super::legacy_commands::STRING_PARSER_26_3,
+                vec![2],
+                Some("minecraft:ask_server".into())
+            )
         );
-        let kept = ids().command_argument_type.down(resource).unwrap();
-        assert_eq!(
-            out.nodes[2].parser,
-            Some((kept, registry("minecraft:block")))
-        );
+        // `minecraft:resource` is 46 in 26.3 (43 in 26.4.1).
+        let kept = ids().command_argument_type.down(46).unwrap();
+        assert_eq!(args[1], (kept, registry("minecraft:block"), None));
     }
 
     #[test]

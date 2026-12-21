@@ -426,6 +426,8 @@ pub enum Suggests {
     Functions,
     /// A fixed list (SharedSuggestionProvider.suggest).
     Fixed(&'static [&'static str]),
+    /// A literal list sent by the server (`minecraft:literal`).
+    Literal(Vec<String>),
     /// No candidates (providers over state an empty world lacks).
     Nothing,
     /// AdvancementCommands: the criteria of the parsed `advancement`.
@@ -826,6 +828,9 @@ impl Suggests {
                 args::suggest_resources(builder, &reg.functions, "");
             }
             Suggests::Fixed(values) => builder.suggest_matching(values.iter().copied()),
+            Suggests::Literal(values) => {
+                builder.suggest_matching(values.iter().map(String::as_str))
+            }
             Suggests::SummonableEntities => {
                 let contents = builder.remaining_lower();
                 for id in &reg.summonable {

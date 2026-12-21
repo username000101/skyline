@@ -203,6 +203,7 @@ mod hide_command_paths_tests {
             name: name.to_owned(),
             parser: None,
             suggestions: None,
+            literal_suggestions: Vec::new(),
         }
     }
 

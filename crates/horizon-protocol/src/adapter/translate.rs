@@ -408,9 +408,9 @@ pub fn clientbound(
             // Property sets, inputs and displays carry item ids in the
             // server's numbering (the <=1.21.1 form has its own arm above).
             | cb::UPDATE_RECIPES
-            | cb::COMMANDS
             | cb::AWARD_STATS,
         ) => redecode(ids, id, payload)?,
+        (State::Play, cb::COMMANDS) => super::legacy_commands::commands_up(ids, payload)?,
         _ => return Ok(Some((id, before.or(normalized_text)))),
     };
     Ok(Some((id, Some(out))))

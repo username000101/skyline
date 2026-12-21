@@ -10,6 +10,7 @@ pub mod client_session;
 pub mod ids;
 pub mod layout_26_2;
 mod legacy;
+mod legacy_commands;
 #[doc(hidden)]
 pub mod pinned_ids;
 pub mod session;

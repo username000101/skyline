@@ -3169,6 +3169,7 @@ impl Hub {
                     name: String::new(),
                     parser: None,
                     suggestions: None,
+                    literal_suggestions: Vec::new(),
                 }],
                 root: 0,
             },

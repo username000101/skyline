@@ -17,6 +17,7 @@ fn a_command_tree_with_a_cycle_is_refused() {
         name: name.into(),
         parser: None,
         suggestions: None,
+        literal_suggestions: Vec::new(),
     };
     let read = |nodes: Vec<CommandNode>| {
         let mut w = Writer::new();
@@ -65,6 +66,7 @@ fn a_command_tree_without_its_root_is_refused() {
         name: String::new(),
         parser: None,
         suggestions: None,
+        literal_suggestions: Vec::new(),
     };
     let read = |nodes: Vec<CommandNode>, root: i32| {
         let mut w = Writer::new();
