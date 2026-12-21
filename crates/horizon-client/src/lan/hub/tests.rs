@@ -1911,7 +1911,7 @@ fn a_named_effect_particle_is_sent_only_to_horizon_clients() {
     ];
     // ClientboundSetEntityDataPacket: the packet's id, then the entity's.
     let data = |entity: u8, entries: &[&[u8]]| {
-        let mut body = vec![101, entity];
+        let mut body = vec![102, entity];
         body.extend(entries.concat());
         body.push(0xFF);
         body
@@ -1963,7 +1963,7 @@ fn a_named_effect_particle_is_sent_only_to_horizon_clients() {
                 crate::lan::Out::Disconnect(_) => panic!("disconnected"),
             }
         }
-        bodies.retain(|body| body.first() == Some(&101));
+        bodies.retain(|body| body.first() == Some(&102));
         bodies
     };
     let zombie = |id: i32, meta: Vec<(u8, i32, Value)>| EntityState {
