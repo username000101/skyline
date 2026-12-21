@@ -138,6 +138,10 @@ public final class VanillaParticleProvidersOracle {
         if (type == ParticleTypes.DUST_COLOR_TRANSITION) return new DustColorTransitionOptions(color, (int) o.get("to").getAsLong(), scale);
         if (type == ParticleTypes.EFFECT || type == ParticleTypes.INSTANT_EFFECT)
             return SpellParticleOption.create(castSpell(type), color, scale);
+        if (type == ParticleTypes.BUBBLE_COLUMN_UP)
+            return new BubbleColumnUpParticleOptions(o.has("pop_chance") ? o.get("pop_chance").getAsFloat() : 0.5F);
+        if (type == ParticleTypes.CURRENT_DOWN)
+            return new WaterCurrentDownParticleOptions(o.has("radius") ? o.get("radius").getAsFloat() : 0.5F);
         if (type == ParticleTypes.DRAGON_BREATH) return PowerParticleOption.create(ParticleTypes.DRAGON_BREATH, scale);
         if (type == ParticleTypes.SCULK_CHARGE) return new SculkChargeParticleOptions(scale);
         if (type == ParticleTypes.GEYSER || type == ParticleTypes.GEYSER_PLUME)

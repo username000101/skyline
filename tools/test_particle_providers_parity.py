@@ -20,7 +20,7 @@ try:
 except ImportError:
     import lab, oracle_harness as harness, test_rust_parity as base, test_model_baking_parity as baking
 
-STONE = 1  # Block.stateById(1) in 26.3
+STONE = 1  # Block.stateById(1) in 26.4.1
 
 # Types Horizon implements, with the options each is built with.
 SIMPLE = """angry_villager ash bubble bubble_column_up bubble_pop campfire_cosy_smoke campfire_signal_smoke
@@ -32,7 +32,7 @@ freezing gust gust_emitter_large gust_emitter_small happy_villager heart infeste
 landing_obsidian_tear large_smoke lava mycelium nautilus note pale_oak_leaves poof portal rain reverse_portal
 sculk_charge_pop sculk_soul smoke small_flame small_gust sneeze snowflake sonic_boom soul soul_fire_flame splash
 spore_blossom_air totem_of_undying underwater vault_connection warped_spore white_ash white_smoke witch
-sweep_attack glow wax_on wax_off electric_spark scrape squid_ink glow_squid_ink item_slime item_snowball item_cobweb
+sweep_attack glow wax_on wax_off electric_spark scrape squid_ink glow_squid_ink item_slime item_cobweb
 sulfur_cube_goo firefly trial_spawner_detection trial_spawner_detection_ominous trial_omen raid_omen ominous_spawning
 spit fishing dust_plume red_poplar_leaves orange_poplar_leaves yellow_poplar_leaves pause_mob_growth
 reset_mob_growth sulfur_bubbles""".split()
@@ -55,6 +55,10 @@ def options(kind, rng):
         return dict(color=rng.choice([0xFF3366CC, 0x00FFAA00]))
     if kind == 'item':
         return dict(item=rng.choice(['minecraft:apple', 'minecraft:cooked_beef', 'minecraft:egg']))
+    if kind == 'bubble_column_up':
+        return dict(pop_chance=rng.choice([0.0, 0.5, 1.0]))
+    if kind == 'current_down':
+        return dict(radius=rng.choice([0.5, 0.25, 0.75]))
     if kind == 'dragon_breath':
         return dict(scale=rng.choice([1.0, 0.25]))
     if kind in ('geyser', 'geyser_plume'):
@@ -86,7 +90,7 @@ def cases(rng):
     for kind in ['sulfur_bubbles', 'bubble', 'bubble_column_up']:
         for (pos, floor) in [([0.3125, 64.046875, -0.40625], True), ([-5.75, 66.59375, 3.125], False)]:
             for vel in velocities:
-                yield dict(type=kind, options={}, pos=pos, vel=vel, floor=floor, water=True,
+                yield dict(type=kind, options=options(kind, rng), pos=pos, vel=vel, floor=floor, water=True,
                            seed=rng.randrange(-2**63, 2**63), ticks=80)
     # The sulfur geyser and the noxious gas around it: the types whose options carry a water
     # column (and, on the base and the poof, the burst impulse), the gas the cloud keeps
