@@ -28,6 +28,7 @@ mod maps;
 mod merchant;
 mod player_info;
 mod waypoints;
+mod wire_779;
 pub use advancements::{Advancement, AdvancementDisplay, SeenAdvancements, UpdateAdvancements};
 pub use commands::{ARGUMENT_TYPES, ArgumentProperties, CommandNode, Commands, MAX_COMMAND_NODES};
 pub use hud::{

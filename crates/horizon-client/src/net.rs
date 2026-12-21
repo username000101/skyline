@@ -1831,11 +1831,12 @@ fn receive_play(
                 )?;
                 continue;
             }
-            let packet = match play::Clientbound::decode_with_payload_codecs(
-                id,
-                &payload,
-                &payloads.local.codecs,
-            ) {
+            let decoded = if reader.protocol_779() {
+                play::Clientbound::decode_779(id, &payload, Some(&payloads.local.codecs))
+            } else {
+                play::Clientbound::decode_with_payload_codecs(id, &payload, &payloads.local.codecs)
+            };
+            let packet = match decoded {
                 Ok(p) => p,
                 Err(err) => {
                     if id == horizon_protocol::ids::play::clientbound::PLAYER_POSITION

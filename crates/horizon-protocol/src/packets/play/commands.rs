@@ -243,8 +243,154 @@ pub struct Commands {
     pub nodes: Vec<CommandNode>,
     pub root: i32,
 }
-impl Codec<Commands> for Commands {
-    fn read(r: &mut Reader) -> Result<Self> {
+// Registry order for protocol 779. The dispatcher uses canonical IDs,
+// including one string parser with a mode instead of three distinct types.
+const TYPES_779: &[&str] = &[
+    "angle",
+    "block_pos",
+    "block_predicate",
+    "block_state",
+    "bool",
+    "column_pos",
+    "component",
+    "context_float_provider",
+    "context_int_provider",
+    "dialog",
+    "dimension",
+    "double",
+    "entity",
+    "entity_anchor",
+    "feature",
+    "float",
+    "float_range",
+    "function",
+    "game_profile",
+    "gamemode",
+    "greedy_string",
+    "heightmap",
+    "hex_color",
+    "int_range",
+    "integer",
+    "item_predicate",
+    "item_slot",
+    "item_slots",
+    "item_stack",
+    "long",
+    "loot_modifier",
+    "loot_predicate",
+    "loot_table",
+    "message",
+    "nbt_compound_tag",
+    "nbt_path",
+    "nbt_tag",
+    "objective",
+    "objective_criteria",
+    "operation",
+    "particle",
+    "pattern",
+    "quoted_string",
+    "resource",
+    "resource_location",
+    "resource_or_tag",
+    "resource_selector",
+    "rotation",
+    "score_holder",
+    "scoreboard_slot",
+    "slot_source",
+    "style",
+    "swing_animation",
+    "swizzle",
+    "team",
+    "team_color",
+    "template_mirror",
+    "template_rotation",
+    "time",
+    "uuid",
+    "vec2",
+    "vec3",
+    "word",
+];
+
+fn parser_779(r: &mut Reader) -> Result<(i32, Vec<u8>)> {
+    let wire = r.varint()?;
+    let name = *TYPES_779
+        .get(wire as usize)
+        .ok_or_else(|| crate::Error::new(format!("unknown 779 argument type {wire}")))?;
+    let local = match name {
+        "word" | "quoted_string" | "greedy_string" | "pattern" => "brigadier:string".to_owned(),
+        "integer" | "long" | "bool" | "float" | "double" => format!("brigadier:{name}"),
+        _ => format!("minecraft:{name}"),
+    };
+    let id = ARGUMENT_TYPES
+        .iter()
+        .position(|t| *t == local)
+        .ok_or_else(|| crate::Error::new("unsupported argument type"))? as i32;
+    let data = match name {
+        "word" => vec![0],
+        "quoted_string" => vec![1],
+        "greedy_string" => vec![2],
+        "pattern" => {
+            r.string(32767)?;
+            if r.bool()? {
+                r.nbt()?;
+            }
+            vec![0]
+        }
+        "vec2" | "vec3" => {
+            r.bool()?;
+            vec![]
+        }
+        "context_float_provider"
+        | "context_int_provider"
+        | "loot_modifier"
+        | "loot_predicate"
+        | "loot_table"
+        | "slot_source" => {
+            r.varint()?;
+            vec![]
+        }
+        "time" => {
+            let f = r.u8()?;
+            let min = if f & 1 != 0 { r.i32()? } else { i32::MIN };
+            if f & 2 != 0 {
+                r.i32()?;
+            }
+            min.to_be_bytes().to_vec()
+        }
+        _ => {
+            let start = r.position();
+            read_argument_properties(r, id)?;
+            r.since(start).to_vec()
+        }
+    };
+    Ok((id, data))
+}
+fn provider_779(r: &mut Reader) -> Result<String> {
+    Ok(match r.varint()? {
+        0 => "minecraft:ask_server",
+        1 => "minecraft:available_sounds",
+        2 => "minecraft:summonable_entities",
+        3 => "minecraft:post_effects",
+        4 => {
+            // The canonical dispatcher can delegate literal completions to
+            // the originating server, including custom lists from plugins.
+            let count = r.count(r.remaining())?;
+            for _ in 0..count {
+                r.string(32767)?;
+            }
+            "minecraft:ask_server"
+        }
+        id => {
+            return Err(crate::Error::new(format!(
+                "unknown 779 suggestion type {id}"
+            )));
+        }
+    }
+    .to_owned())
+}
+
+impl Commands {
+    pub(super) fn read_layout(r: &mut Reader, wire: bool) -> Result<Self> {
         let n = r.count(r.remaining().min(MAX_COMMAND_NODES))?;
         let mut nodes = r.vec_for(n)?;
         for _ in 0..n {
@@ -265,7 +411,12 @@ impl Codec<Commands> for Commands {
             if kind >= 1 {
                 name = r.string(32767)?;
             }
-            if kind == 2 {
+            if kind == 2 && wire {
+                parser = Some(parser_779(r)?);
+                if flags & 16 != 0 {
+                    suggestions = Some(provider_779(r)?);
+                }
+            } else if kind == 2 {
                 let id = crate::adapter::ids::command_argument_type(r.varint()?);
                 let start = r.position();
                 read_argument_properties(r, id)?;
@@ -300,6 +451,11 @@ impl Codec<Commands> for Commands {
             return Err(crate::Error::new("Server sent an impossible command tree"));
         }
         Ok(Self { nodes, root })
+    }
+}
+impl Codec<Commands> for Commands {
+    fn read(r: &mut Reader) -> Result<Self> {
+        Self::read_layout(r, false)
     }
     fn write(v: &Self, w: &mut Writer) {
         w.varint(v.nodes.len() as i32);
