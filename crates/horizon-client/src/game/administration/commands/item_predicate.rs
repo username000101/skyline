@@ -2034,7 +2034,7 @@ fn death_protection_equal(a: &Tag, b: &Tag) -> bool {
 struct NormConsumable {
     seconds_bits: u32,
     animation: String,
-    sound: NormSoundEvent,
+    sound: Option<NormSoundEvent>,
     has_particles: bool,
     effects: Vec<NormConsumeEffect>,
 }
@@ -2078,11 +2078,8 @@ fn norm_consumable(tag: &Tag) -> Option<NormConsumable> {
         None => "eat".to_owned(),
     };
     let sound = match c.get(&"sound".into()) {
-        Some(v) => norm_sound_event(v)?,
-        None => NormSoundEvent {
-            id: "minecraft:entity.generic.eat".to_owned(),
-            range_bits: None,
-        },
+        Some(v) => Some(norm_sound_event(v)?),
+        None => None,
     };
     let has_particles = match c.get(&"has_consume_particles".into()) {
         Some(v) => component_bool(v)?,
@@ -2111,8 +2108,8 @@ fn consumable_equal(a: &Tag, b: &Tag) -> bool {
 #[derive(PartialEq, Eq)]
 struct NormEquippable {
     slot: String,
-    equip_sound: NormSoundEvent,
-    shearing_sound: NormSoundEvent,
+    equip_sound: Option<NormSoundEvent>,
+    shearing_sound: Option<NormSoundEvent>,
     asset_id: Option<String>,
     camera_overlay: Option<String>,
     allowed_entities: Option<Vec<String>>,
@@ -2131,18 +2128,12 @@ fn norm_equippable(tag: &Tag) -> Option<NormEquippable> {
         return None;
     }
     let equip_sound = match c.get(&"equip_sound".into()) {
-        Some(v) => norm_sound_event(v)?,
-        None => NormSoundEvent {
-            id: "minecraft:item.armor.equip_generic".to_owned(),
-            range_bits: None,
-        },
+        Some(v) => Some(norm_sound_event(v)?),
+        None => None,
     };
     let shearing_sound = match c.get(&"shearing_sound".into()) {
-        Some(v) => norm_sound_event(v)?,
-        None => NormSoundEvent {
-            id: "minecraft:item.shears.snip".to_owned(),
-            range_bits: None,
-        },
+        Some(v) => Some(norm_sound_event(v)?),
+        None => None,
     };
     let asset_id = match c.get(&"asset_id".into()) {
         Some(v) => Some(canonical_id(&tag_str(v)?)),
