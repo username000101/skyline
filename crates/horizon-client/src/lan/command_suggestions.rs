@@ -337,8 +337,6 @@ pub const SUGGESTIONS: &[(&str, &str)] = &[
     ("whitelist remove targets", "minecraft:ask_server"),
 ];
 
-// Pending integration with the protocol 779 command codec.
-#[allow(dead_code)]
 pub const LITERAL_SUGGESTIONS: &[(&str, &[&str])] = &[
     ("tick rate rate", &["20"]),
     ("tick sprint time", &["60s", "1d", "3d"]),

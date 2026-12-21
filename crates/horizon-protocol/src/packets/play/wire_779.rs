@@ -27,7 +27,6 @@ impl Clientbound {
     ) -> Result<Self> {
         let mut r = Reader::new(payload);
         let packet = match id {
-            cb::COMMANDS => Self::Commands(Commands::read_layout(&mut r, true)?),
             cb::LOGIN => Self::Login(Login {
                 player_id: r.i32()?,
                 hardcore: r.bool()?,

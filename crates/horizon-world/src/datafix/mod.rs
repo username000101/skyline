@@ -311,7 +311,7 @@ fn read_hooks(root: Ty, data: &mut Tag, k: Key) {
         }
     });
     // Namespaced name types read their strings with `ensureNamespaced`.
-    for ty in [Ty::Biome, Ty::EntityName, Ty::ItemName] {
+    for ty in [Ty::Biome, Ty::EntityName, Ty::ItemName, Ty::FluidName] {
         walk(root, data, k, ty, &mut |name| {
             if let Some(n) = as_str(Some(name)) {
                 *name = string(&dynamic::namespaced(&n));

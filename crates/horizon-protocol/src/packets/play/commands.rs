@@ -1,9 +1,10 @@
-//! The command tree (`ClientboundCommandsPacket`): its nodes, the 26.3 argument types
+//! The command tree (`ClientboundCommandsPacket`): its nodes, the 26.4.1 argument types
 //! and their parser properties.
 use crate::{
     Result,
     buf::{Codec, Reader, Writer},
 };
+use horizon_core::nbt::Tag;
 
 /// One entry of ClientboundCommandsPacket: a literal or an argument node.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,78 +18,90 @@ pub struct CommandNode {
     pub name: String,
     /// Argument parser registry id and its raw property bytes.
     pub parser: Option<(i32, Vec<u8>)>,
-    /// Custom suggestion provider (`minecraft:ask_server`).
+    /// Custom suggestion provider (`minecraft:ask_server`, `minecraft:literal`, ...).
     pub suggestions: Option<String>,
+    /// Literal candidates sent with `minecraft:literal` suggestions.
+    pub literal_suggestions: Vec<String>,
 }
-/// The `minecraft:command_argument_type` registry of 26.3 in id order
-/// (ArgumentTypeInfos.bootstrap).
+/// The `minecraft:command_argument_type` registry of 26.4.1 in id order
+/// (`SerializableArgumentTypes.bootstrap`).
 pub const ARGUMENT_TYPES: &[&str] = &[
-    "brigadier:bool",
-    "brigadier:float",
-    "brigadier:double",
-    "brigadier:integer",
-    "brigadier:long",
-    "brigadier:string",
-    "minecraft:entity",
-    "minecraft:game_profile",
+    "minecraft:angle",
     "minecraft:block_pos",
-    "minecraft:column_pos",
-    "minecraft:vec3",
-    "minecraft:vec2",
-    "minecraft:block_state",
     "minecraft:block_predicate",
-    "minecraft:item_stack",
-    "minecraft:item_predicate",
-    "minecraft:team_color",
-    "minecraft:hex_color",
+    "minecraft:block_state",
+    "minecraft:bool",
+    "minecraft:column_pos",
     "minecraft:component",
-    "minecraft:style",
+    "minecraft:context_float_provider",
+    "minecraft:context_int_provider",
+    "minecraft:dialog",
+    "minecraft:dimension",
+    "minecraft:double",
+    "minecraft:entity",
+    "minecraft:entity_anchor",
+    "minecraft:feature",
+    "minecraft:float",
+    "minecraft:float_range",
+    "minecraft:function",
+    "minecraft:game_profile",
+    "minecraft:gamemode",
+    "minecraft:greedy_string",
+    "minecraft:heightmap",
+    "minecraft:hex_color",
+    "minecraft:int_range",
+    "minecraft:integer",
+    "minecraft:item_predicate",
+    "minecraft:item_slot",
+    "minecraft:item_slots",
+    "minecraft:item_stack",
+    "minecraft:long",
+    "minecraft:loot_modifier",
+    "minecraft:loot_predicate",
+    "minecraft:loot_table",
     "minecraft:message",
     "minecraft:nbt_compound_tag",
-    "minecraft:nbt_tag",
     "minecraft:nbt_path",
+    "minecraft:nbt_tag",
     "minecraft:objective",
     "minecraft:objective_criteria",
     "minecraft:operation",
     "minecraft:particle",
-    "minecraft:angle",
+    "minecraft:pattern",
+    "minecraft:quoted_string",
+    "minecraft:resource",
+    "minecraft:resource_location",
+    "minecraft:resource_or_tag",
+    "minecraft:resource_selector",
     "minecraft:rotation",
-    "minecraft:scoreboard_slot",
     "minecraft:score_holder",
+    "minecraft:scoreboard_slot",
+    "minecraft:slot_source",
+    "minecraft:style",
+    "minecraft:swing_animation",
     "minecraft:swizzle",
     "minecraft:team",
-    "minecraft:item_slot",
-    "minecraft:item_slots",
-    "minecraft:resource_location",
-    "minecraft:function",
-    "minecraft:entity_anchor",
-    "minecraft:int_range",
-    "minecraft:float_range",
-    "minecraft:dimension",
-    "minecraft:gamemode",
-    "minecraft:time",
-    "minecraft:resource_or_tag",
-    "minecraft:resource_or_tag_key",
-    "minecraft:resource",
-    "minecraft:resource_key",
-    "minecraft:resource_selector",
+    "minecraft:team_color",
     "minecraft:template_mirror",
     "minecraft:template_rotation",
-    "minecraft:heightmap",
-    "minecraft:loot_table",
-    "minecraft:loot_predicate",
-    "minecraft:loot_modifier",
-    "minecraft:context_float_provider",
-    "minecraft:context_int_provider",
-    "minecraft:slot_source",
-    "minecraft:dialog",
-    "minecraft:feature",
-    "minecraft:swing_animation",
+    "minecraft:time",
     "minecraft:uuid",
+    "minecraft:vec2",
+    "minecraft:vec3",
+    "minecraft:word",
 ];
 
-/// The properties of an argument parser (`ArgumentTypeInfo.Template`) as
-/// one of the 26.3 parsers decoded from the network.
+/// The `minecraft:command_suggestion_type` registry of 26.4.1 in id order
+/// (`SerializableSuggestionTypes.bootstrap`).
+pub const SUGGESTION_TYPES: &[&str] = &[
+    "minecraft:ask_server",
+    "minecraft:available_sounds",
+    "minecraft:summonable_entities",
+    "minecraft:post_effects",
+    "minecraft:literal",
+];
+
+/// The properties of a 26.4.1 serializable argument decoded from the network.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ArgumentProperties {
     None,
@@ -108,8 +121,6 @@ pub enum ArgumentProperties {
         min: Option<f64>,
         max: Option<f64>,
     },
-    /// StringArgumentType.StringType: 0 word, 1 phrase, 2 greedy.
-    String(i32),
     Entity {
         single: bool,
         players_only: bool,
@@ -118,14 +129,25 @@ pub enum ArgumentProperties {
         multiple: bool,
     },
     Time {
-        min: i32,
+        min: Option<i32>,
+        max: Option<i32>,
+    },
+    Vec {
+        center: bool,
+    },
+    /// The `minecraft:context_key_set` registry id of a validatable argument.
+    Context(i32),
+    /// `PatternStringArgument`: regex string and optional error message component.
+    Pattern {
+        regex: String,
+        message: Option<Tag>,
     },
     /// The resource arguments' registry.
     Registry(String),
 }
 
 impl ArgumentProperties {
-    /// ArgumentTypeInfo.deserializeFromNetwork for parser `id`.
+    /// Deserializes the payload for parser `id`.
     pub fn read(r: &mut Reader, id: i32) -> Result<Self> {
         let name = usize::try_from(id)
             .ok()
@@ -136,31 +158,30 @@ impl ArgumentProperties {
             Ok((f & 1 != 0, f & 2 != 0))
         };
         Ok(match *name {
-            "brigadier:integer" => {
+            "minecraft:integer" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.i32()?) } else { None };
                 let max = if max { Some(r.i32()?) } else { None };
                 Self::Integer { min, max }
             }
-            "brigadier:long" => {
+            "minecraft:long" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.i64()?) } else { None };
                 let max = if max { Some(r.i64()?) } else { None };
                 Self::Long { min, max }
             }
-            "brigadier:float" => {
+            "minecraft:float" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.f32()?) } else { None };
                 let max = if max { Some(r.f32()?) } else { None };
                 Self::Float { min, max }
             }
-            "brigadier:double" => {
+            "minecraft:double" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.f64()?) } else { None };
                 let max = if max { Some(r.f64()?) } else { None };
                 Self::Double { min, max }
             }
-            "brigadier:string" => Self::String(r.varint()?),
             "minecraft:entity" => {
                 let f = r.u8()?;
                 Self::Entity {
@@ -169,14 +190,33 @@ impl ArgumentProperties {
                 }
             }
             "minecraft:score_holder" => Self::ScoreHolder {
-                multiple: r.u8()? & 1 != 0,
+                multiple: r.bool()?,
             },
-            "minecraft:time" => Self::Time { min: r.i32()? },
-            "minecraft:resource"
-            | "minecraft:resource_key"
-            | "minecraft:resource_or_tag"
-            | "minecraft:resource_or_tag_key"
-            | "minecraft:resource_selector" => Self::Registry(r.string(32767)?),
+            "minecraft:time" => {
+                let (min, max) = flagged(r)?;
+                let min = if min { Some(r.i32()?) } else { None };
+                let max = if max { Some(r.i32()?) } else { None };
+                Self::Time { min, max }
+            }
+            "minecraft:vec2" | "minecraft:vec3" => Self::Vec { center: r.bool()? },
+            "minecraft:context_float_provider"
+            | "minecraft:context_int_provider"
+            | "minecraft:loot_modifier"
+            | "minecraft:loot_predicate"
+            | "minecraft:loot_table"
+            | "minecraft:slot_source" => Self::Context(r.varint()?),
+            "minecraft:pattern" => {
+                let regex = r.string(32767)?;
+                let message = if r.bool()? {
+                    Some(r.nbt_trusted()?)
+                } else {
+                    None
+                };
+                Self::Pattern { regex, message }
+            }
+            "minecraft:resource" | "minecraft:resource_or_tag" | "minecraft:resource_selector" => {
+                Self::Registry(r.string(32767)?)
+            }
             _ => Self::None,
         })
     }
@@ -243,154 +283,8 @@ pub struct Commands {
     pub nodes: Vec<CommandNode>,
     pub root: i32,
 }
-// Registry order for protocol 779. The dispatcher uses canonical IDs,
-// including one string parser with a mode instead of three distinct types.
-const TYPES_779: &[&str] = &[
-    "angle",
-    "block_pos",
-    "block_predicate",
-    "block_state",
-    "bool",
-    "column_pos",
-    "component",
-    "context_float_provider",
-    "context_int_provider",
-    "dialog",
-    "dimension",
-    "double",
-    "entity",
-    "entity_anchor",
-    "feature",
-    "float",
-    "float_range",
-    "function",
-    "game_profile",
-    "gamemode",
-    "greedy_string",
-    "heightmap",
-    "hex_color",
-    "int_range",
-    "integer",
-    "item_predicate",
-    "item_slot",
-    "item_slots",
-    "item_stack",
-    "long",
-    "loot_modifier",
-    "loot_predicate",
-    "loot_table",
-    "message",
-    "nbt_compound_tag",
-    "nbt_path",
-    "nbt_tag",
-    "objective",
-    "objective_criteria",
-    "operation",
-    "particle",
-    "pattern",
-    "quoted_string",
-    "resource",
-    "resource_location",
-    "resource_or_tag",
-    "resource_selector",
-    "rotation",
-    "score_holder",
-    "scoreboard_slot",
-    "slot_source",
-    "style",
-    "swing_animation",
-    "swizzle",
-    "team",
-    "team_color",
-    "template_mirror",
-    "template_rotation",
-    "time",
-    "uuid",
-    "vec2",
-    "vec3",
-    "word",
-];
-
-fn parser_779(r: &mut Reader) -> Result<(i32, Vec<u8>)> {
-    let wire = r.varint()?;
-    let name = *TYPES_779
-        .get(wire as usize)
-        .ok_or_else(|| crate::Error::new(format!("unknown 779 argument type {wire}")))?;
-    let local = match name {
-        "word" | "quoted_string" | "greedy_string" | "pattern" => "brigadier:string".to_owned(),
-        "integer" | "long" | "bool" | "float" | "double" => format!("brigadier:{name}"),
-        _ => format!("minecraft:{name}"),
-    };
-    let id = ARGUMENT_TYPES
-        .iter()
-        .position(|t| *t == local)
-        .ok_or_else(|| crate::Error::new("unsupported argument type"))? as i32;
-    let data = match name {
-        "word" => vec![0],
-        "quoted_string" => vec![1],
-        "greedy_string" => vec![2],
-        "pattern" => {
-            r.string(32767)?;
-            if r.bool()? {
-                r.nbt()?;
-            }
-            vec![0]
-        }
-        "vec2" | "vec3" => {
-            r.bool()?;
-            vec![]
-        }
-        "context_float_provider"
-        | "context_int_provider"
-        | "loot_modifier"
-        | "loot_predicate"
-        | "loot_table"
-        | "slot_source" => {
-            r.varint()?;
-            vec![]
-        }
-        "time" => {
-            let f = r.u8()?;
-            let min = if f & 1 != 0 { r.i32()? } else { i32::MIN };
-            if f & 2 != 0 {
-                r.i32()?;
-            }
-            min.to_be_bytes().to_vec()
-        }
-        _ => {
-            let start = r.position();
-            read_argument_properties(r, id)?;
-            r.since(start).to_vec()
-        }
-    };
-    Ok((id, data))
-}
-fn provider_779(r: &mut Reader) -> Result<String> {
-    Ok(match r.varint()? {
-        0 => "minecraft:ask_server",
-        1 => "minecraft:available_sounds",
-        2 => "minecraft:summonable_entities",
-        3 => "minecraft:post_effects",
-        4 => {
-            // The canonical dispatcher can delegate literal completions to
-            // the originating server, including custom lists from plugins.
-            let count = r.count(r.remaining())?;
-            for _ in 0..count {
-                r.string(32767)?;
-            }
-            "minecraft:ask_server"
-        }
-        id => {
-            return Err(crate::Error::new(format!(
-                "unknown 779 suggestion type {id}"
-            )));
-        }
-    }
-    .to_owned())
-}
-
-impl Commands {
-    pub(super) fn read_layout(r: &mut Reader, wire: bool) -> Result<Self> {
+impl Codec<Commands> for Commands {
+    fn read(r: &mut Reader) -> Result<Self> {
         let n = r.count(r.remaining().min(MAX_COMMAND_NODES))?;
         let mut nodes = r.vec_for(n)?;
         for _ in 0..n {
@@ -407,22 +301,33 @@ impl Commands {
                 None
             };
             let kind = flags & 3;
-            let (mut name, mut parser, mut suggestions) = (String::new(), None, None);
+            let (mut name, mut parser, mut suggestions, mut literal_suggestions) =
+                (String::new(), None, None, Vec::new());
             if kind >= 1 {
                 name = r.string(32767)?;
             }
-            if kind == 2 && wire {
-                parser = Some(parser_779(r)?);
-                if flags & 16 != 0 {
-                    suggestions = Some(provider_779(r)?);
-                }
-            } else if kind == 2 {
+            if kind == 2 {
                 let id = crate::adapter::ids::command_argument_type(r.varint()?);
                 let start = r.position();
                 read_argument_properties(r, id)?;
                 parser = Some((id, r.since(start).to_vec()));
                 if flags & 16 != 0 {
-                    suggestions = Some(r.string(32767)?);
+                    let sid = r.varint()?;
+                    let sname = usize::try_from(sid)
+                        .ok()
+                        .and_then(|i| SUGGESTION_TYPES.get(i))
+                        .ok_or_else(|| {
+                            crate::Error::new(format!("unknown suggestion type {sid}"))
+                        })?;
+                    suggestions = Some((*sname).to_owned());
+                    if *sname == "minecraft:literal" {
+                        let count = r.count(r.remaining())?;
+                        literal_suggestions = r.vec_for(count)?;
+                        for _ in 0..count {
+                            Reader::grow_charged(&mut literal_suggestions, count);
+                            literal_suggestions.push(r.string(32767)?);
+                        }
+                    }
                 }
             }
             Reader::grow_charged(&mut nodes, n);
@@ -435,6 +340,7 @@ impl Commands {
                 name,
                 parser,
                 suggestions,
+                literal_suggestions,
             });
         }
         // ClientboundCommandsPacket.validateEntries: every node's redirect builds
@@ -451,11 +357,6 @@ impl Commands {
             return Err(crate::Error::new("Server sent an impossible command tree"));
         }
         Ok(Self { nodes, root })
-    }
-}
-impl Codec<Commands> for Commands {
-    fn read(r: &mut Reader) -> Result<Self> {
-        Self::read_layout(r, false)
     }
     fn write(v: &Self, w: &mut Writer) {
         w.varint(v.nodes.len() as i32);
@@ -483,11 +384,21 @@ impl Codec<Commands> for Commands {
                 w.string(&n.name);
             }
             if n.kind == 2 {
-                let (id, props) = n.parser.clone().unwrap_or((5, Vec::new()));
+                let (id, props) = n.parser.clone().unwrap_or((62, Vec::new()));
                 w.varint(id);
                 w.bytes(&props);
                 if let Some(s) = &n.suggestions {
-                    w.string(s);
+                    let sid = SUGGESTION_TYPES
+                        .iter()
+                        .position(|t| *t == s.as_str())
+                        .unwrap_or(0);
+                    w.varint(sid as i32);
+                    if sid == 4 {
+                        w.varint(n.literal_suggestions.len() as i32);
+                        for value in &n.literal_suggestions {
+                            w.string(value);
+                        }
+                    }
                 }
             }
         }
@@ -507,6 +418,7 @@ impl crate::retained::OwnedHeap for CommandNode {
             name,
             parser,
             suggestions,
+            literal_suggestions,
         } = self;
         0usize
             .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(kind))
@@ -517,6 +429,9 @@ impl crate::retained::OwnedHeap for CommandNode {
             .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(name))
             .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(parser))
             .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(suggestions))
+            .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(
+                literal_suggestions,
+            ))
     }
 }
 impl crate::retained::OwnedHeap for ArgumentProperties {
@@ -535,9 +450,6 @@ impl crate::retained::OwnedHeap for ArgumentProperties {
             Self::Double { min, max } => 0usize
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(min))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(max)),
-            Self::String(field_0) => {
-                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
-            }
             Self::Entity {
                 single,
                 players_only,
@@ -547,9 +459,18 @@ impl crate::retained::OwnedHeap for ArgumentProperties {
             Self::ScoreHolder { multiple } => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(multiple))
             }
-            Self::Time { min } => {
-                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(min))
+            Self::Time { min, max } => 0usize
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(min))
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(max)),
+            Self::Vec { center } => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(center))
             }
+            Self::Context(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
+            Self::Pattern { regex, message } => 0usize
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(regex))
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(message)),
             Self::Registry(field_0) => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
             }

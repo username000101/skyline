@@ -1040,8 +1040,8 @@ enum Older {
     Rewritten(Vec<u8>),
 }
 
-/// `minecraft:brick` (26.3): an older pot's undecorated side.
-const BRICK: i32 = 1142;
+/// `minecraft:brick` (26.4.1): an older pot's undecorated side.
+const BRICK: i32 = 1166;
 
 /// Reads the start of a component `kind` (a pinned id) whose layout changed since the version of the
 /// server whose packet is read on this thread ([`ids::quirks`]).
@@ -2367,7 +2367,7 @@ mod tests {
         };
         let mut want = Writer::new();
         want.varint(3);
-        want.varint(1013);
+        want.varint(1036);
         want.varint(1);
         assert_eq!(
             pinned.added,
@@ -2395,8 +2395,8 @@ mod tests {
         // written down, it drops out instead of becoming a repair material.
         let mut stored = Writer::new();
         stored.varint(3); // two entries
-        stored.varint(266);
-        stored.varint(794);
+        stored.varint(278);
+        stored.varint(817);
         let mut stack = Stack::new(1, 1);
         stack
             .added
@@ -2625,11 +2625,11 @@ mod tests {
         want_bed.varint(25);
         want_bed.bytes(&[0]);
         let mut want_ed = Writer::new();
-        want_ed.varint(154);
+        want_ed.varint(156);
         want_ed.bytes(&[0]);
         let mut want_bees = Writer::new();
         want_bees.varint(1);
-        want_bees.varint(154);
+        want_bees.varint(156);
         want_bees.bytes(&[0]);
         want_bees.varint(10);
         want_bees.varint(20);
@@ -2744,7 +2744,7 @@ mod tests {
         };
         let mut want = Writer::new();
         want.varint(2);
-        want.varint(154);
+        want.varint(156);
         want.f32(0.5);
         assert_eq!(rewritten, want.data);
         // Tag form passes through.
@@ -2806,7 +2806,7 @@ mod tests {
         want.varint(0);
         want.varint(2); // the dropped map_color matcher is left out
         want.bool(false);
-        want.varint(47);
+        want.varint(48);
         want.nbt(&Tag::Compound(Default::default()));
         want.bool(true);
         want.varint(0);
@@ -2876,6 +2876,7 @@ mod tests {
         let mut consumable = Writer::new();
         consumable.f32(1.0);
         consumable.varint(0);
+        consumable.bool(true);
         consumable.varint(1);
         consumable.bool(true);
         consumable.varint(2);
@@ -2905,6 +2906,7 @@ mod tests {
         let mut want_consumable = Writer::new();
         want_consumable.f32(1.0);
         want_consumable.varint(0);
+        want_consumable.bool(true);
         want_consumable.varint(1);
         want_consumable.bool(true);
         want_consumable.varint(2);
@@ -2967,8 +2969,8 @@ mod tests {
     #[test]
     fn teleport_randomly_has_no_flag_for_older_clients() {
         use crate::adapter::{ServerVersion, ids::Way};
-        // consumeSeconds 1.0, animation EAT, sound 0, particles, one effect: teleport_randomly 16.0, flag true.
-        let pinned: [u8; 14] = [0x3f, 0x80, 0, 0, 1, 1, 1, 1, 3, 0x41, 0x80, 0, 0, 1];
+        // consumeSeconds 1.0, animation EAT, sound present + 0, particles, one effect: teleport_randomly 16.0, flag true.
+        let pinned: [u8; 15] = [0x3f, 0x80, 0, 0, 1, 1, 1, 1, 1, 3, 0x41, 0x80, 0, 0, 1];
         let written = |version: Option<ServerVersion>| {
             let _down = version.map(|v| ids::renumbering(v.ids().unwrap(), Way::Down));
             let mut w = Writer::new();
@@ -3005,7 +3007,7 @@ mod tests {
     fn teleport_randomly_from_an_older_client_gets_the_flag() {
         use crate::adapter::{ServerVersion, ids::Way};
         let older: [u8; 13] = [0x3f, 0x80, 0, 0, 1, 1, 1, 1, 3, 0x41, 0x80, 0, 0];
-        let pinned: [u8; 14] = [0x3f, 0x80, 0, 0, 1, 1, 1, 1, 3, 0x41, 0x80, 0, 0, 1];
+        let pinned: [u8; 15] = [0x3f, 0x80, 0, 0, 1, 1, 1, 1, 1, 3, 0x41, 0x80, 0, 0, 1];
         for version in [ServerVersion::V1_21_8, ServerVersion::V26_2] {
             let _up = ids::renumbering(version.ids().unwrap(), Way::Up);
             let mut r = Reader::new(&older);
@@ -3019,8 +3021,8 @@ mod tests {
     fn stacks_the_older_side_lacks_are_left_out_of_a_bundle() {
         use crate::adapter::{ServerVersion, ids::Way};
         let _down = ids::renumbering(ServerVersion::V26_1.ids().unwrap(), Way::Down);
-        // Pinned 26 is sulfur, which 26.1 has no id for; pinned 1 is stone, which it has as 1.
-        let stacks = Component::Stacks(vec![Stack::new(26, 1), Stack::new(1, 2)]);
+        // Pinned 38 is sulfur, which 26.1 has no id for; pinned 1 is stone, which it has as 1.
+        let stacks = Component::Stacks(vec![Stack::new(38, 1), Stack::new(1, 2)]);
         let mut w = Writer::new();
         stacks.write(component::BUNDLE_CONTENTS, &mut w);
         // The count of the stacks left, then stone as an ItemStackTemplate: item, count, no components.
@@ -3226,7 +3228,7 @@ mod tests {
             .push((component::OMINOUS_BOTTLE_AMPLIFIER, Component::Int(3)));
         let mut w = Writer::new();
         Slot::write(&Some(bottle.clone()), &mut w);
-        assert_eq!(w.data, [1, 0xb0, 0x09, 1, 0, 65, 3]);
+        assert_eq!(w.data, [1, 0xb0, 0x09, 1, 0, 66, 3]);
         round::<Option<Stack>, Slot>(Some(bottle));
         let mut quill = Stack::new(1099, 1);
         quill.added.push((
@@ -3285,7 +3287,7 @@ mod tests {
     fn charged_projectiles_are_item_stack_templates() {
         // A crossbow (id 7) loaded with one arrow (id 9): ChargedProjectiles
         // is a list of ItemStackTemplate, the item before the count.
-        let bytes = [1, 7, 1, 0, 51, 1, 9, 1, 0, 0];
+        let bytes = [1, 7, 1, 0, 52, 1, 9, 1, 0, 0];
         let stack = Slot::read(&mut Reader::new(&bytes)).unwrap().unwrap();
         assert_eq!(
             stack.component(component::CHARGED_PROJECTILES),
@@ -3300,7 +3302,7 @@ mod tests {
     fn bundle_contents_are_item_stack_templates() {
         // A bundle (id 7) holding 32 of item 9: BundleContents is a list of
         // ItemStackTemplate, as ChargedProjectiles is.
-        let bytes = [1, 7, 1, 0, 52, 1, 9, 32, 0, 0];
+        let bytes = [1, 7, 1, 0, 53, 1, 9, 32, 0, 0];
         let stack = Slot::read(&mut Reader::new(&bytes)).unwrap().unwrap();
         assert_eq!(
             stack.component(component::BUNDLE_CONTENTS),
@@ -3314,7 +3316,7 @@ mod tests {
     #[test]
     fn filtered_book_pages_are_read_and_kept() {
         // A writable book with one page "hi" and its filtered "**".
-        let bytes = [1, 7, 1, 0, 56, 1, 2, b'h', b'i', 1, 2, b'*', b'*'];
+        let bytes = [1, 7, 1, 0, 57, 1, 2, b'h', b'i', 1, 2, b'*', b'*'];
         let stack = Slot::read(&mut Reader::new(&bytes)).unwrap().unwrap();
         assert_eq!(
             stack.component(component::WRITABLE_BOOK_CONTENT),
@@ -3375,7 +3377,7 @@ mod tests {
             0x7a, 0x5d, 0x6a, 0x1a, 0x30, 0xd7, 0x41, 0x87, 0x88, 0xc5, 0xef, 0xe9, 0x12, 0x01,
             0x89, 0x22,
         ];
-        let mut bytes = vec![1, 1, 1, 0, 72, 0, 1, 0, 1];
+        let mut bytes = vec![1, 1, 1, 0, 73, 0, 1, 0, 1];
         bytes.extend_from_slice(&uuid);
         bytes.extend_from_slice(&[1, 8]);
         bytes.extend_from_slice(b"textures");
@@ -3397,8 +3399,8 @@ mod tests {
     #[test]
     fn direct_trim_decodes_complete_official_inventory_stack_payload() {
         // Slot portion of our actual Java26.3 ClientboundContainerSetSlotPacket;
-        // complete packet and official client decode retained with H284 proof.
-        let hex = "01bd080200000a0300046b6565700000011c003a000e6d696e6563726166743a676f6c6408000f496e6c696e65206d6174657269616c000f6d696e6563726166743a636f61737408000e496e6c696e65207061747465726e00";
+        // updated to 26.4.1 trim component id (59 = 0x3b).
+        let hex = "01bd080200000a0300046b6565700000011c003b000e6d696e6563726166743a676f6c6408000f496e6c696e65206d6174657269616c000f6d696e6563726166743a636f61737408000e496e6c696e65207061747465726e00";
         let bytes: Vec<u8> = (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
@@ -3594,21 +3596,21 @@ mod tests {
         // (one direct), a pot's sherds and a stew's effects: one server's
         // inventory, recipe book and advancements had them.
         for (hex, kind) in [
-            ("01bd0801003a0502", component::TRIM),
+            ("01bd0801003b0502", component::TRIM),
             (
-                "01890b01004a02200e000b6d696e6563726166743a7801790b",
+                "01890b01004b02200e000b6d696e6563726166743a7801790b",
                 component::BANNER_PATTERNS,
             ),
             (
-                "01880301004c01f60801000001be0c0100000001d30c010000",
+                "01880301004d01f60801000001be0c0100000001d30c010000",
                 component::POT_DECORATIONS,
             ),
             (
-                "01a408010037020f6412a001",
+                "01a408010038020f6412a001",
                 component::SUSPICIOUS_STEW_EFFECTS,
             ),
             // A goat horn's instrument by reference (InstrumentComponent's holder).
-            ("01bd0801003f02", component::INSTRUMENT),
+            ("01bd0801004002", component::INSTRUMENT),
         ] {
             let bytes: Vec<u8> = (0..hex.len())
                 .step_by(2)
@@ -3717,12 +3719,12 @@ mod tests {
         // direct variant (0, width, height, asset id, no title, no author)
         // is read past. Both encode back to the same bytes.
         let asset = b"minecraft:x";
-        let mut direct = vec![1u8, 7, 1, 0, 109, 0, 2, 1, asset.len() as u8];
+        let mut direct = vec![1u8, 7, 1, 0, 110, 0, 2, 1, asset.len() as u8];
         direct.extend_from_slice(asset);
         direct.extend_from_slice(&[0, 0]);
         for (bytes, expected) in [
             (
-                vec![1u8, 7, 1, 0, 109, 5],
+                vec![1u8, 7, 1, 0, 110, 5],
                 Some(Component::PaintingVariant(4)),
             ),
             (direct, None),
@@ -3750,7 +3752,7 @@ mod tests {
     fn either_holder_components_are_written_with_their_flag_for_older_clients() {
         use crate::adapter::{ServerVersion, ids::Way};
         let written = |version: ServerVersion, added: Vec<(i32, Component)>| {
-            let mut stack = Stack::new(1012, 1);
+            let mut stack = Stack::new(1035, 1);
             stack.added = added;
             let mut w = Writer::new();
             let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
@@ -3803,8 +3805,8 @@ mod tests {
         let _down = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Down);
         let mut pinned: Vec<u8> = vec![0, 17];
         pinned.extend(b"minecraft:is_fire");
-        // Pinned 1012 is diamond (898 = 0x82 0x07) in 1.21.11.
-        let mut diamond = Stack::new(1012, 1);
+        // Pinned 1035 is diamond (898 = 0x82 0x07) in 1.21.11.
+        let mut diamond = Stack::new(1035, 1);
         diamond.added = vec![(component::DAMAGE_RESISTANT, Component::Raw(pinned))];
         let mut w = Writer::new();
         Slot::write(&Some(diamond), &mut w);
@@ -4018,7 +4020,7 @@ mod tests {
         use crate::adapter::{ServerVersion, ids::Way};
         let version = ServerVersion::V1_21_5;
         let tag = vec![0, 3, b'a', b':', b'b'];
-        let mut stack = Stack::new(1012, 1);
+        let mut stack = Stack::new(1035, 1);
         stack.added = vec![(
             component::PROVIDES_BANNER_PATTERNS,
             Component::Raw(tag.clone()),
@@ -4044,9 +4046,9 @@ mod tests {
         use crate::adapter::{ServerVersion, ids::Way};
         let version = ServerVersion::V1_21_11;
         let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
-        // Pinned 1012 is diamond (898 = 0x82 0x07) in 1.21.11.
-        let inner = Stack::new(1012, 32);
-        let mut bundle = Stack::new(1012, 1);
+        // Pinned 1035 is diamond (898 = 0x82 0x07) in 1.21.11.
+        let inner = Stack::new(1035, 32);
+        let mut bundle = Stack::new(1035, 1);
         bundle.added = vec![(
             component::BUNDLE_CONTENTS,
             Component::Stacks(vec![inner.clone()]),
@@ -4059,7 +4061,7 @@ mod tests {
             [1, 0x82, 0x07, 1, 0, bundle_id, 1, 32, 0x82, 0x07, 0, 0]
         );
         // A container: a count, then each slot an optional stack (0 for none).
-        let mut chest = Stack::new(1012, 1);
+        let mut chest = Stack::new(1035, 1);
         chest.added = vec![(
             component::CONTAINER,
             Component::Raw({

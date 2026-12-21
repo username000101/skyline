@@ -49,7 +49,11 @@ impl ParticleOptions {
             ty,
             block: None,
             color: [1.0; 4],
-            scale: 1.0,
+            scale: if matches!(ty, ParticleType::BubbleColumnUp | ParticleType::CurrentDown) {
+                0.5
+            } else {
+                1.0
+            },
             to_color: [1.0, 0.0, 0.0],
             trail: None,
             item: None,

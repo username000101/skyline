@@ -36,6 +36,7 @@ pub enum Ty {
     ItemName,
     EntityName,
     Biome,
+    FluidName,
     Recipe,
     Structure,
     StructureFeature,
@@ -210,9 +211,21 @@ impl Walker<'_> {
                     }
                 }
                 self.list_of_field(Ty::BlockName, v, "block_ticks", "i");
+                if k >= key(5123, 0) {
+                    self.list_of_field(Ty::FluidName, v, "fluid_ticks", "i");
+                    if let Some(u) = v.get_mut("UpgradeData") {
+                        self.list_of_field(Ty::BlockName, u, "neighbor_block_ticks", "i");
+                        self.list_of_field(Ty::FluidName, u, "neighbor_fluid_ticks", "i");
+                    }
+                }
                 if let Some(Tag::List(sections)) = v.get_mut("sections") {
                     for s in sections {
                         if let Some(b) = s.get_mut("biomes") {
+                            self.list(Ty::Biome, b, "palette");
+                        }
+                        if k >= key(5116, 0)
+                            && let Some(b) = s.get_mut("noise_biomes")
+                        {
                             self.list(Ty::Biome, b, "palette");
                         }
                         if let Some(b) = s.get_mut("block_states") {
@@ -390,6 +403,9 @@ impl Walker<'_> {
                     "Particle"
                 };
                 self.field(Ty::Particle, v, f);
+            }
+            "minecraft:ice_ball" if k >= key(5121, 0) => {
+                self.field(Ty::ItemStack, v, "Item");
             }
             "minecraft:arrow" | "minecraft:spectral_arrow" => {
                 self.field(Ty::BlockState, v, "inBlockState");

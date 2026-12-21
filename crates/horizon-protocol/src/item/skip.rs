@@ -12,15 +12,16 @@ use crate::{
 
 type Read = fn(&mut Reader) -> Result<()>;
 
-/// DataComponents' registry order (26.3) for the ids `Component::read`
+/// DataComponents' registry order (26.4.1) for the ids `Component::read`
 /// doesn't decode itself.
 pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
     match kind {
         // Unit.STREAM_CODEC: glider, waxed.
         component::GLIDER | component::WAXED => Ok(()),
         // Components without a network codec go as their NBT: intangible_projectile,
-        // map_decorations, debug_stick_state, recipes, lock, container_loot.
+        // dispense_behavior, map_decorations, debug_stick_state, recipes, lock, container_loot.
         component::INTANGIBLE_PROJECTILE
+        | component::DISPENSE_BEHAVIOR
         | component::MAP_DECORATIONS
         | component::DEBUG_STICK_STATE
         | component::RECIPES
@@ -60,11 +61,11 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             f32(r)?;
             boolean(r)
         }
-        // Consumable: consumeSeconds, animation, sound, hasConsumeParticles, onConsumeEffects.
+        // Consumable: consumeSeconds, animation, sound (optional in 26.4.1), hasConsumeParticles, onConsumeEffects.
         component::CONSUMABLE => {
             f32(r)?;
             varint(r)?;
-            sound(r)?;
+            optional(r, sound)?;
             boolean(r)?;
             list(r, consume_effect)
         }
@@ -405,12 +406,12 @@ fn tool(r: &mut Reader) -> Result<()> {
 /// swappable, damageOnHurt, equipOnInteract, canBeSheared, shearingSound.
 fn equippable(r: &mut Reader) -> Result<()> {
     varint(r)?;
-    sound(r)?;
+    optional(r, sound)?;
     optional(r, ident)?;
     optional(r, ident)?;
     optional(r, holder_set)?;
     (0..5).try_for_each(|_| boolean(r))?;
-    sound(r)
+    optional(r, sound)
 }
 /// BlocksAttacks: blockDelaySeconds, disableCooldownScale, damageReductions (angle, type,
 /// base, factor), itemDamage (threshold, base, factor), bypassedBy, blockSound, disableSound.

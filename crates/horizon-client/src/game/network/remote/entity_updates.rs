@@ -45,32 +45,41 @@ impl Game<'_> {
     /// orbs, falling blocks and primed TNT.
     pub(super) fn remote_motion_body(&mut self, id: i32, velocity: [f64; 3]) {
         self.remote_dragon_motion(id, velocity);
+        self.remote_motion_apply(id, velocity, false);
+    }
+    /// `ClientPacketListener.handleAddEntityMotion`: adds `impulse` to the
+    /// tracked entity's velocity (`Entity.addDeltaMovement`).
+    pub(super) fn remote_add_motion_body(&mut self, id: i32, impulse: [f64; 3]) {
+        self.remote_motion_apply(id, impulse, true);
+    }
+    fn remote_motion_apply(&mut self, id: i32, velocity: [f64; 3], add: bool) {
         let v = Vec3::new(velocity[0], velocity[1], velocity[2]);
+        let next = |cur: Vec3| if add { cur.add_vector(v) } else { v };
         // An item, falling block, primed TNT or experience orb goes straight
         // to its own indexed list (#13007); a miss falls through to the
         // searches below, as before.
         match self.tracked_entity_kind(id) {
             TrackedKind::Item => {
                 if let Some(i) = self.dropped_index.find(&self.dropped, |d| d.id, id as u32) {
-                    self.dropped.update(i, |d| d.velocity = v);
+                    self.dropped.update(i, |d| d.velocity = next(d.velocity));
                     return;
                 }
             }
             TrackedKind::FallingBlock => {
                 if let Some(i) = self.falling_index.find(&self.falling, |f| f.id, id as u32) {
-                    self.falling.update(i, |f| f.velocity = v);
+                    self.falling.update(i, |f| f.velocity = next(f.velocity));
                     return;
                 }
             }
             TrackedKind::Tnt => {
                 if let Some(i) = self.tnt_index.find(&self.tnts, |t| t.id, id as u32) {
-                    self.tnts.update(i, |t| t.velocity = v);
+                    self.tnts.update(i, |t| t.velocity = next(t.velocity));
                     return;
                 }
             }
             TrackedKind::ExperienceOrb => {
                 if let Some(i) = self.orb_index.find(&self.orbs, |o| o.id, id as u32) {
-                    self.orbs.update(i, |o| o.velocity = v);
+                    self.orbs.update(i, |o| o.velocity = next(o.velocity));
                     return;
                 }
             }
@@ -80,15 +89,15 @@ impl Game<'_> {
         // appending the block or TNT, so a spawn doesn't walk the whole list.
         if let Some(m) = self.mob_index.get_mut(&mut self.mobs, id as u32) {
             // Squid.aiStep derives its body pitch and roll from network motion.
-            m.velocity = v;
+            m.velocity = next(m.velocity);
         } else if let Some(d) = self.dropped.iter_mut().find(|d| d.id == id as u32) {
-            d.velocity = v;
+            d.velocity = next(d.velocity);
         } else if let Some(i) = self.falling.iter().rposition(|f| f.id == id as u32) {
-            self.falling.update(i, |f| f.velocity = v);
+            self.falling.update(i, |f| f.velocity = next(f.velocity));
         } else if let Some(t) = self.tnts.iter_mut().rev().find(|t| t.id == id as u32) {
-            t.velocity = v;
+            t.velocity = next(t.velocity);
         } else if let Some(o) = self.orbs.iter_mut().find(|o| o.id == id as u32) {
-            o.velocity = v;
+            o.velocity = next(o.velocity);
         } else if let Some(row) = self
             .resident_entities
             .general
@@ -97,11 +106,11 @@ impl Game<'_> {
             .rev()
             .find(|row| row.id == id as u32)
         {
-            row.velocity = v;
+            row.velocity = next(row.velocity);
         } else if let Some(i) = self.carts.iter().position(|c| c.id == id as u32) {
-            self.carts.update(i, |c| c.velocity = v);
+            self.carts.update(i, |c| c.velocity = next(c.velocity));
         } else if let Some(i) = self.boats.iter().position(|b| b.id == id as u32) {
-            self.boats.update(i, |b| b.velocity = v);
+            self.boats.update(i, |b| b.velocity = next(b.velocity));
         } else if let Some(i) = self
             .creatures
             .projectiles
@@ -109,35 +118,41 @@ impl Game<'_> {
             .position(|p| p.id == id as u32)
         {
             self.creatures.projectiles.update(i, |p| {
-                p.velocity = v;
+                let vel = next(p.velocity);
+                p.velocity = vel;
                 // AbstractArrow.lerpMotion: the stuck timer restarts, and an
                 // arrow the server set moving leaves the block it was stuck in.
                 if let Some(st) = p.arrow.as_mut() {
-                    st.life = 0;
-                    if st.in_ground && v.length_squared() > 0.0 {
+                    if !add {
+                        st.life = 0;
+                    }
+                    if st.in_ground && vel.length_squared() > 0.0 {
                         st.in_ground = false;
                         p.stuck = false;
                     }
                 }
             });
         } else if let Some(t) = self.tridents.iter_mut().find(|t| t.id == id as u32) {
-            t.velocity = v;
+            let vel = next(t.velocity);
+            t.velocity = vel;
             // AbstractArrow.lerpMotion (ThrownTrident keeps it): `life`
             // restarts, and a trident set moving leaves its block.
-            t.in_ground_time = 0;
-            if t.in_ground && v.length_squared() > 0.0 {
+            if !add {
+                t.in_ground_time = 0;
+            }
+            if t.in_ground && vel.length_squared() > 0.0 {
                 t.in_ground = false;
             }
         } else if let Some(r) = self.rockets.iter_mut().find(|r| r.id == id as u32) {
-            r.velocity = v;
-        } else if self.remote_hook_motion(id as u32, v) {
+            r.velocity = next(r.velocity);
+        } else if !add && self.remote_hook_motion(id as u32, v) {
         } else if let Some(p) = self
             .remote
             .as_mut()
             .and_then(|r| r.pending_items.get_mut(&id))
         {
-            p.1 = v;
-        } else if !self.potions.remote_thrown_motion(id as u32, v) {
+            p.1 = next(p.1);
+        } else if !add && !self.potions.remote_thrown_motion(id as u32, v) {
             self.end.remote_eye_motion(id as u32, velocity);
         }
     }
