@@ -1430,9 +1430,9 @@ pub(crate) mod v1_21_11 {
                 .1
                 .expect("rewritten");
             let update = UpdateRecipes::read(&mut Reader::new(&out)).unwrap();
-            assert_eq!(update.properties[0].1, [1012]);
-            assert_eq!(update.stonecutter[0].0, HolderSet::Items(vec![1012]));
-            assert_eq!(update.stonecutter[0].1, SlotDisplay::Item(1012));
+            assert_eq!(update.properties[0].1, [1035]);
+            assert_eq!(update.stonecutter[0].0, HolderSet::Items(vec![1035]));
+            assert_eq!(update.stonecutter[0].1, SlotDisplay::Item(1035));
         }
 
         #[test]
@@ -2883,7 +2883,7 @@ mod tests {
         .unwrap();
         assert_eq!(id, packet_ids::play::clientbound::AWARD_STATS);
         let stats = play::StatList::read(&mut Reader::new(&body.unwrap())).unwrap();
-        assert_eq!(stats, vec![(1, 1013, 3), (8, 71, 5)]);
+        assert_eq!(stats, vec![(1, 1036, 3), (8, 71, 5)]);
     }
 
     #[test]
@@ -3060,8 +3060,8 @@ mod tests {
         assert_eq!(old.bits, 15);
         let new = renumber_states(ids, &old, 16);
         assert_eq!(new.bits, 16);
-        // oak_slab's first state, 13330 in 26.2, is 15177 in 26.3.
-        assert_eq!(new.get(330), 15177);
+        // oak_slab's first state, 13330 in 26.2, is 16002 in 26.4.1.
+        assert_eq!(new.get(330), 16002);
         assert_eq!(new.get(0), ids.block_state.up(13000).unwrap());
     }
 

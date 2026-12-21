@@ -1310,7 +1310,7 @@ mod tests {
             Clientbound::AddEntity(AddEntity {
                 id: 5,
                 uuid: 9,
-                kind: 100,
+                kind: 102, // phantom in 26.4.1 (present in 1.21.4)
                 position: [1.5, 64.0, -3.25],
                 velocity: [0.25, 0.5, -0.125],
                 pitch: 0,

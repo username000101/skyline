@@ -128,16 +128,16 @@ fn an_older_servers_award_stats_are_renumbered() {
     let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
     let read = StatList::read(&mut Reader::new(&w.data)).unwrap();
     // The crafted stat for item 99999 has no pinned counterpart and drops out.
-    assert_eq!(read, vec![(1, 1013, 3), (8, 71, 5), (6, 154, 2), (0, 1, 7)]);
+    assert_eq!(read, vec![(1, 1036, 3), (8, 71, 5), (6, 156, 2), (0, 1, 7)]);
 }
 
 #[test]
 fn merchant_cost_predicate_is_a_typed_list_without_patch_counts() {
     // ItemCost.STREAM_CODEC: item=7, count=1, one typed component,
-    // potion_contents=53, potion present (water=0), no color/effects/name.
+    // potion_contents=54, potion present (water=0), no color/effects/name.
     // Result: count=1, item=8, empty component patch. Secondary cost:
     // item=9, count=2, empty predicate, followed by the offer fields.
-    let mut bytes = vec![1, 7, 1, 1, 53, 1, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 2, 0, 0];
+    let mut bytes = vec![1, 7, 1, 1, 54, 1, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 2, 0, 0];
     bytes.extend_from_slice(&[0; 4]); // uses
     bytes.extend_from_slice(&2i32.to_be_bytes()); // max uses
     bytes.extend_from_slice(&[0; 16]); // xp, special price, multiplier, demand
@@ -147,7 +147,7 @@ fn merchant_cost_predicate_is_a_typed_list_without_patch_counts() {
     assert_eq!(
         offers[0].cost_a.components,
         vec![(
-            53,
+            54,
             Component::Potion {
                 potion: Some(0),
                 color: None,
@@ -170,14 +170,14 @@ fn a_trade_cost_is_written_in_an_older_clients_item_and_component_ids() {
         ServerVersion,
         ids::{self, Way},
     };
-    // The 1.21.1 tables map 26.3's item 1013 (emerald in the bug report) to 806, its component type 53
+    // The 1.21.1 tables map 26.4.1's item 1036 (emerald in the bug report) to 806, its component type 54
     // (potion_contents) to 31, and item 1 to 1.
     let offers = vec![NetOffer {
         cost_a: NetCost {
-            item: 1013,
+            item: 1036,
             count: 24,
             components: vec![(
-                53,
+                54,
                 Component::Potion {
                     potion: Some(0),
                     color: None,
@@ -214,14 +214,14 @@ fn a_trade_item_an_older_client_lacks_is_shown_as_a_barrier() {
         ServerVersion,
         ids::{self, Way},
     };
-    // 26.3's item 26 (sulfur) has no id and no stand-in in 1.21.6; the barrier (577) is 473 there.
+    // 26.4.1's item 38 (sulfur) has no id and no stand-in in 1.21.6; the barrier (594) is 473 there.
     let offers = vec![NetOffer {
         cost_a: NetCost {
-            item: 26,
+            item: 38,
             count: 2,
             components: Vec::new(),
         },
-        result: Stack::new(26, 1),
+        result: Stack::new(38, 1),
         cost_b: None,
         out_of_stock: false,
         uses: 0,
