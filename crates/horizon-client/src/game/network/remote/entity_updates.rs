@@ -54,7 +54,7 @@ impl Game<'_> {
     }
     fn remote_motion_apply(&mut self, id: i32, velocity: [f64; 3], add: bool) {
         let v = Vec3::new(velocity[0], velocity[1], velocity[2]);
-        let next = |cur: Vec3| if add { cur + v } else { v };
+        let next = |cur: Vec3| if add { cur.add_vector(v) } else { v };
         // An item, falling block, primed TNT or experience orb goes straight
         // to its own indexed list (#13007); a miss falls through to the
         // searches below, as before.

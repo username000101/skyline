@@ -1133,7 +1133,9 @@ impl Game<'_> {
             // ClientPacketListener.handleAddEntityMotion: impulse added to velocity.
             C::AddEntityMotion(p) if self.remote.as_ref().is_some_and(|r| r.entity_id == p.id) => {
                 if let Some(pl) = self.player.as_mut() {
-                    pl.velocity += Vec3::new(p.velocity[0], p.velocity[1], p.velocity[2]);
+                    pl.velocity = pl
+                        .velocity
+                        .add_vector(Vec3::new(p.velocity[0], p.velocity[1], p.velocity[2]));
                 }
             }
             C::AddEntityMotion(p) => self.remote_add_motion(p.id, p.velocity),
