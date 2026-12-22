@@ -57,3 +57,17 @@ checks per release matched the archived metadata. Investigate process
 stability with a crash trace and an ordered control before additional
 paired timings. No link between these failures and the original slow
 ticks has been established.
+
+### Retry from driver 901fde7a94
+
+The same archived binaries and resource keys matched before and after the
+retry. Of two adaptive 26.3 attempts, one completed with the expected hash
+`7bbb9c10e2bf1a30`, population and contact counters. Over ticks 356–3000
+it recorded 19 misses, mean 30.31 ms, p95 40.93 ms, p99 48.24 ms and
+maximum 92.11 ms. Keep this unpaired sample separate from the table.
+
+The other 26.3 attempt and all three adaptive 26.4.1 attempts exited
+with `0xC0000005`. A 26.4.1 ordered control with one worker, serial grid
+and serial pushes also exited with that code. The failure can occur
+without adaptive scheduling. The exit code alone cannot establish
+whether these crashes share a cause.
