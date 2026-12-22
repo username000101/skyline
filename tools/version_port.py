@@ -121,7 +121,14 @@ def paths(version):
     record = version_dir(version) / "prepared.json"
     if not record.exists():
         raise SystemExit(f"{version} is not prepared; run version_port.py prepare {version}")
-    return {key: Path(value) for key, value in json.loads(record.read_text())["paths"].items()}
+    data = json.loads(record.read_text(encoding="utf-8"))
+    found = {key: Path(value) for key, value in data["paths"].items()}
+    digest = data.get("reports_server_sha1")
+    if (data["version"] != version or (data["pinned"] and not digest)
+            or (digest and (found["reports"].parent.name != digest
+                            or lab.digest(found["server"], "sha1") != digest))):
+        raise SystemExit(f"Unversioned or mismatched reports. Run version_port.py prepare {version} again")
+    return found
 
 
 def jar_facts(client_jar):
@@ -168,7 +175,7 @@ def java_command(major):
 
 def run_datagen(server, reports, major):
     """vanilla's data generator, --reports only. The bundler unpacks its libraries into a scratch folder."""
-    scratch = Path(tempfile.mkdtemp(prefix=".datagen-", dir=STORE))
+    scratch = Path(tempfile.mkdtemp(prefix=".datagen-", dir=STORE)).resolve()
     out = scratch / "out"
     try:
         log = scratch / "datagen.log"
@@ -178,27 +185,42 @@ def run_datagen(server, reports, major):
                                     cwd=scratch, stdout=stream, stderr=subprocess.STDOUT)
         if result.returncode:
             raise SystemExit(f"The data generator failed:\n{log.read_text()[-3000:]}")
-        if reports.exists():
-            shutil.rmtree(reports)
-        shutil.move(str(out / "reports"), reports)
+        reports.parent.mkdir(parents=True, exist_ok=True)
+        (out / "reports").rename(reports)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def version_reports(directory, server, major):
+    """The workspace-wide datagen output can still belong to a prior checkout."""
+    reports = directory / "datagen" / lab.digest(server, "sha1") / "reports"
+    if not reports.exists():
+        print(f"Running the {directory.name} data generator", flush=True)
+        run_datagen(server.resolve(), reports, major)
+    for name in ("blocks", "commands", "registries", "packets"):
+        if not (reports / f"{name}.json").is_file():
+            raise SystemExit(f"Incomplete data generator output at {reports}: missing {name}.json")
+    return reports.resolve()
+
+
 def prepare_pinned(version, directory):
-    """The pinned version's files are already in .local: record where, don't copy them."""
+    """Use the pinned jars, with a version-specific set of data generator reports."""
     game = lab.LOCAL / "minecraft" / version
     found = {
         "client": game / "jars" / "client.jar",
         "server": game / "jars" / "server.jar",
         "server_game": game / "jars" / "server-game.jar",
-        "reports": lab.LOCAL / "datagen" / "out" / "reports",
         "version_json": game / "manifest.json",
     }
     missing = [str(p) for p in found.values() if not p.exists()]
     if missing:
         raise SystemExit("The pinned version is not prepared in .local (tools/lab.py prepare, horizon-prepare): "
                          + ", ".join(missing))
+    pin = json.loads(lab.LOCK.read_text(encoding="utf-8"))["minecraft"]
+    for side in ("client", "server"):
+        if lab.digest(found[side], "sha1") != pin[f"{side}_sha1"]:
+            raise SystemExit(f"The {side} jar for {version} does not match research-lock.json")
+    found["reports"] = version_reports(directory, found["server"], pin["java_major"])
     return {key: path.resolve() for key, path in found.items()}
 
 
@@ -220,10 +242,7 @@ def prepare_download(version, directory):
         print(f"Fetching the {version} {side} jar ({download['size'] // 1_000_000} MB)", flush=True)
         found[side] = lab.download(download["url"], jars / f"{side}.jar", download["sha1"])
     found["server_game"] = unpack_game(found["server"], jars / "server-game.jar", version)
-    found["reports"] = directory / "datagen" / "reports"
-    if not found["reports"].exists():
-        print(f"Running the {version} data generator", flush=True)
-        run_datagen(found["server"], found["reports"], meta["javaVersion"]["majorVersion"])
+    found["reports"] = version_reports(directory, found["server"], meta["javaVersion"]["majorVersion"])
     return found
 
 
@@ -241,6 +260,7 @@ def prepare(args):
     print(f"Indexed {len(classes)} classes, {sum(len(c['methods']) for c in classes.values())} methods")
     lab.write_json(directory / "prepared.json", {
         "version": version, "pinned": version == pinned() and not args.download,
+        "reports_server_sha1": found["reports"].parent.name,
         "paths": {key: str(path) for key, path in found.items()},
     })
     print(json.dumps(facts, indent=2))

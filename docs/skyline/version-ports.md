@@ -47,6 +47,14 @@ absolute private store. Set `OLD` to the current pin, `NEW` to the
 target release and `CANDIDATE` to the path printed by regeneration.
 Start from a clean, committed Skyline checkout.
 
+The driver verifies pinned client and server jars against `research-lock.json`.
+It generates reports under `VERSION/datagen/SERVER_SHA1/reports` in the
+private store. A checkout can retain another release's `.local/datagen`
+after a branch switch. Run `prepare OLD` again if an older pinned record
+points there. On Windows, regeneration also checks existing candidate
+report files before reusing them. Keep any local edits and use a fresh
+candidate if the reports differ.
+
 ```sh
 python3 tools/version_port.py port "$NEW" --base HEAD
 python3 tools/version_port.py report "$OLD" "$NEW" --worktree "$CANDIDATE"

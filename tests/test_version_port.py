@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from tools import version_port as port
@@ -12,6 +13,54 @@ def jar(path, files):
         for name, value in files.items():
             archive.writestr(name, value if isinstance(value, (str, bytes)) else json.dumps(value))
     return path
+
+
+class ReportCacheTests(unittest.TestCase):
+    def test_pinned_server_uses_its_own_reports_across_rebuilds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp)
+            game = local / "minecraft/26.4.1"
+            jars = game / "jars"
+            jars.mkdir(parents=True)
+            (game / "manifest.json").write_text("{}")
+            for name in ("server-game", "client", "server"):
+                (jars / f"{name}.jar").write_bytes(name.encode())
+            stale = local / "datagen/out/reports/blocks.json"
+            stale.parent.mkdir(parents=True)
+            stale.write_text("26.3")
+            lock = local / "lock.json"
+            store = local / "versions/26.4.1"
+
+            def pin():
+                hashes = {f"{s}_sha1": port.lab.digest(jars / f"{s}.jar", "sha1")
+                          for s in ("client", "server")}
+                lock.write_text(json.dumps({"minecraft": dict(java_major=25, **hashes)}))
+
+            def generate(server, reports, major):
+                reports.mkdir(parents=True)
+                for name in ("blocks", "commands", "registries", "packets"):
+                    (reports / f"{name}.json").write_bytes(server.read_bytes())
+
+            with mock.patch.object(port.lab, "LOCAL", local), mock.patch.object(port.lab, "LOCK", lock), \
+                    mock.patch.object(port, "run_datagen", generate):
+                pin()
+                first = port.prepare_pinned("26.4.1", store)["reports"]
+                self.assertEqual(port.prepare_pinned("26.4.1", store)["reports"], first)
+                (jars / "server.jar").write_bytes(b"republished")
+                with self.assertRaisesRegex(SystemExit, "does not match"):
+                    port.prepare_pinned("26.4.1", store)
+                pin()
+                second = port.prepare_pinned("26.4.1", store)["reports"]
+                self.assertEqual((first / "blocks.json").read_bytes(), b"server")
+                self.assertEqual((second / "blocks.json").read_bytes(), b"republished")
+                self.assertEqual(stale.read_text(), "26.3")
+
+    def test_old_pinned_record_cannot_feed_unversioned_data_into_diff(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(port, "STORE", Path(tmp)):
+            port.lab.write_json(port.version_dir("26.4.1") / "prepared.json", {
+                "version": "26.4.1", "pinned": True, "paths": {"reports": "datagen/out/reports"}})
+            with self.assertRaisesRegex(SystemExit, "prepare 26.4.1"):
+                port.paths("26.4.1")
 
 
 class DetectTests(unittest.TestCase):

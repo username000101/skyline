@@ -104,6 +104,20 @@ def launcher_tree(store, manifest):
     return tree
 
 
+def copy_reports(source, target):
+    """Keep local edits, but never silently run generators on another version's data."""
+    if not target.exists():
+        shutil.copytree(source, target)
+        return
+
+    def contents(root):
+        return {p.relative_to(root): lab.digest(p, "sha256") for p in root.rglob("*.json")}
+
+    if contents(source) != contents(target):
+        raise SystemExit(f"Candidate reports in {target} differ from {source}. "
+                         "Use a fresh candidate or move the stale reports aside before retrying.")
+
+
 def prepare_local(root, version, found, store):
     """The candidate's .local: tools from the shared one, the version's prepared jars and its reports."""
     shared = Path(os.environ.get("HORIZON_SHARED_LOCAL", Path.home() / "code/horizon-parity/shared-local"))
@@ -114,8 +128,7 @@ def prepare_local(root, version, found, store):
         # Windows can deny directory symlinks. Keep downloaded candidates
         # private and let lab verify the libraries and decompiler as usual.
         reports = local / "datagen" / "out" / "reports"
-        if not reports.exists():
-            shutil.copytree(found["reports"], reports)
+        copy_reports(found["reports"], reports)
         vf = json.loads((root / "research-lock.json").read_text())["vineflower"]
         tool = shared / "tools" / f"vineflower-{vf['version']}.jar"
         if tool.is_file() and not (local / "tools" / tool.name).exists():

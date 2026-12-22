@@ -22,6 +22,18 @@ def manifest(version, client, server, java=25):
 
 
 class UntrackedStatusTests(unittest.TestCase):
+    def test_candidate_reports_cannot_silently_mix_versions_on_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, candidate = Path(folder) / "reports", Path(folder) / "local"
+            source.mkdir()
+            (source / "blocks.json").write_text("26.3")
+            regen.copy_reports(source, candidate)
+            regen.copy_reports(source, candidate)
+            (source / "blocks.json").write_text("26.4.1")
+            with self.assertRaisesRegex(SystemExit, "differ"):
+                regen.copy_reports(source, candidate)
+            self.assertEqual((candidate / "blocks.json").read_text(), "26.3")
+
     def test_a_newly_generated_untracked_output_is_regenerated(self):
         # Hooks export repository/index/config variables; cwd alone does not isolate Git.
         git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}

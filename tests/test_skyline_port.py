@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -82,6 +83,10 @@ class CandidateTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def setUp(self):
+        git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        patch = mock.patch.dict(os.environ, git_env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "candidate"
