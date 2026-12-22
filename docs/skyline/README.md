@@ -10,8 +10,9 @@ factory ticks and chunk generation on one, four and eight workers.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
-The [26.4.1 trial](version-ports.md) is a separate candidate.
-The validated baseline remains 26.3. The [mod API decision](mod-jobs.md)
+The [26.4.1 port](version-ports.md) is the development baseline on
+`codex/skyline`. The 26.3 reference is tagged `skyline-26.3-baseline`.
+The [mod API decision](mod-jobs.md)
 keeps ordered Horizon callbacks and adds opt-in compute to the plan.
 
 **Status** — Phase 1 has [resource-backed baselines for mobs and chunks](baseline-e81326b.md).
@@ -126,15 +127,12 @@ skipping a loaded farm's simulation.
 The phases track workstreams. Simulation experiments are already in
 progress alongside measurement. Current priority order follows.
 
-1. **Port readiness.** The 26.4.1 [candidate](version-ports.md) can
-   prepare resources and open a disposable single-player world. Keep the
-   26.3 reference runnable while validating the external command codec,
-   packet flows, registry IDs, save migration and seeded generation.
-   Run target parity before accepting a new baseline.
-2. **Revalidate performance.** Compare serial and adaptive trajectories
-   within each version. Revisit ticks 157–230, the first 355 ticks and
-   the complete convoy. Check chunk generation on fixed seeds and
-   streaming tail latency under simultaneous motion.
+1. **26.4.1 compatibility.** Extend [port coverage](version-ports.md)
+   to authenticated sessions, packet and command parity, technical
+   contraptions and seeded world generation at matched tick counts.
+2. **Performance.** Use the [release measurements](versions-4b107e5-b1c0943.md)
+   as the reference for convoy and generation work. Investigate the
+   post-355 tick tail and measure frame times while streaming under load.
 3. **Mod prototype.** Measure one bounded assembly query alongside the
    existing API. Keep ordered fallback for unknown listeners until owner
    transfer, cancellation and interference tests pass.

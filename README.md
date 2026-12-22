@@ -1,4 +1,6 @@
 > **Skyline** is a performance fork of Horizon in early development.
+> The development branch `codex/skyline` targets **Minecraft Java 26.4.1**.
+> Prepare 26.4.1 resources for local builds. The 26.3 reference is tagged `skyline-26.3-baseline`.
 > Start with the [Skyline plan and audit](docs/skyline/README.md).
 > The downloads, services and release information below belong to upstream Horizon.
 

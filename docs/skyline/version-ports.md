@@ -1,5 +1,28 @@
 # Carrying Skyline across Minecraft releases
 
+## Current development baseline
+
+Merge `a121ee3` promoted 26.4.1 at `5c7f384` to `codex/skyline`.
+The local tag `skyline-26.3-baseline` preserves `4b107e5`. Start future
+ports from the current development tip. The trial instructions and
+intermediate results below describe the historical upgrade.
+
+* The full client loaded 81 chunks on the official 26.4.1 server over
+  offline loopback after `7fbdc48`. Ordered, adaptive and verification
+  convoy replays agreed at every measured tick on that revision.
+* At `b1c0943`, saved biomes survived migration and reopening on copies
+  of Vanilla and Skyline worlds. The official server read the transferred
+  chest, stairs and repeater. On a partially generated border, 66 new
+  ore blocks matched Vanilla by position and type. Fluid, leaf and
+  surface comparisons still need matched simulation durations.
+* [Release measurements](versions-4b107e5-b1c0943.md) cover 48,000
+  timed ticks and 60 chunk generation runs. The merged checkout's resource
+  digest matched the candidate. A fresh world and its reopened copy each
+  loaded 81 chunks and saved at DataVersion 5141.
+
+Before a public release, verify authenticated play, remaining packet and
+command cases, resource consumers, redstone, farms and seeded generation.
+
 ## Policy
 
 Keep the last validated version on the main fork branch. Start a fresh
@@ -185,7 +208,7 @@ The rebuilt game passed both launches again at this revision. Seed 1234
 persisted with version 5141, seven nonempty region files and time
 advancing from 4 to 9. Frame-limited runs can save at different ticks.
 
-## Remaining release gates
+## Historical checklist at bce3c19
 
 1. **Resource consumers.** Implement `freezing` (target particle ID 31).
    The ignored `ambient_entity_effect` file has no target registry entry.
