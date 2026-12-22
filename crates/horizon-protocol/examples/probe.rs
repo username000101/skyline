@@ -71,9 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .encode(),
     )?;
+    let mut options = login::ClientOptions::default();
     loop {
-        let (id, payload) = c.recv()?;
-        match login::Clientbound::decode(id, &payload)? {
+        match options.receive(&mut c)? {
             login::Clientbound::Compression(p) => c.set_compression(p.threshold),
             login::Clientbound::LoginFinished(p) => {
                 println!(
@@ -81,7 +81,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     p.profile.name,
                     horizon_protocol::crypto::uuid_string(p.profile.uuid)
                 );
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())?;
+                if !c.reader.protocol_779() {
+                    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())?;
+                }
                 break;
             }
             login::Clientbound::Disconnect(p) => return Err(p.reason_json.into()),
@@ -187,7 +189,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ids::name(State::Play, horizon_protocol::Direction::Clientbound, id).unwrap_or("?");
         let entry = counts.entry(name).or_default();
         entry.0 += 1;
-        match play::Clientbound::decode(id, &payload) {
+        match if c.reader.protocol_779() {
+            play::Clientbound::decode_779(id, &payload, None)
+        } else {
+            play::Clientbound::decode(id, &payload)
+        } {
             Ok(packet) => match packet {
                 play::Clientbound::Login(p) => {
                     dimension = registries.dimension(p.spawn.dimension_type);
@@ -232,7 +238,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ticks += 1;
                 }
                 play::Clientbound::LevelChunkWithLight(p) => {
-                    if let Err(e) = p.chunk.sections(dimension.sections(), 16, biome_bits) {
+                    if let Err(e) = if c.reader.protocol_779() {
+                        p.chunk.sections_779(dimension.sections(), 16, biome_bits)
+                    } else {
+                        p.chunk.sections(dimension.sections(), 16, biome_bits)
+                    } {
                         println!("chunk {} {} sections: {e}", p.x, p.z);
                         entry.1 += 1;
                         decode_errors += 1;

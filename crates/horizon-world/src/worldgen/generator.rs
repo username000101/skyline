@@ -375,7 +375,6 @@ struct Settings {
     sea_level: i32,
     default_block: BlockStateId,
     default_fluid: BlockStateId,
-    legacy: bool,
     /// `NoiseGeneratorSettings.disableMobGeneration`: whether the generator
     /// spawns the creature packs it would otherwise add to every chunk it
     /// builds (`spawnOriginalMobs`). The End's preset is the only shipped one

@@ -2079,6 +2079,22 @@ fn login_and_configure(
         .unwrap_or_else(|e| e.into_inner());
     // The place is taken already (`try_admit`): from here each step runs to a deadline, its
     // writes included, and the watch closes the connection when one passes.
+    // On Windows a shutdown from the watch thread can leave an outstanding
+    // synchronous send blocked. Bound the send too, keeping any tighter timeout.
+    #[cfg(windows)]
+    let restore = if !c.is_memory() && !limits.automatic.is_zero() {
+        let old = c.writer.write_timeout().map_err(|e| e.to_string())?;
+        if old.is_none_or(|timeout| timeout > limits.automatic) {
+            c.writer
+                .set_write_timeout(Some(limits.automatic))
+                .map_err(|e| e.to_string())?;
+            Some(old)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut watch = ConfigurationWatch::start(c, limits.automatic)?;
     let result = configure(
         c,
@@ -2090,6 +2106,12 @@ fn login_and_configure(
     );
     if watch.finish() {
         return Err(horizon_protocol::Error::timed_out().to_string());
+    }
+    #[cfg(windows)]
+    if let Some(timeout) = restore {
+        c.writer
+            .set_write_timeout(timeout)
+            .map_err(|e| e.to_string())?;
     }
     result
 }

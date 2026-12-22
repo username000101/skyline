@@ -5,8 +5,8 @@
 use super::Game;
 use horizon_client::{
     chunk::{
-        BIOME_STRATEGY, Chunk, ColumnLayout, Light, Section, block_strategy, known_block_state,
-        known_blocks_only, shared_generation,
+        BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, Chunk, ColumnLayout, Light, Section, block_strategy,
+        known_block_state, known_blocks_only, shared_generation,
     },
     streaming::Streaming,
 };
@@ -40,6 +40,7 @@ pub(super) struct ChunkFormat {
     pub(super) has_skylight: bool,
     biome_map: Vec<u16>,
     biome_bits: u8,
+    block_biomes: bool,
 }
 
 /// Per-worker reusable scratch buffers for [`ChunkFormat::column_with_scratch`].
@@ -79,7 +80,12 @@ fn biome_container_from_cells(cells: &[u32; 64]) -> PalettedContainer {
 
 fn repeat_biome_layer(source: &PalettedContainer, layer: usize) -> PalettedContainer {
     if source.bits() == 0 {
-        return PalettedContainer::new(BIOME_STRATEGY, source.get(0));
+        return PalettedContainer::new(source.strategy(), source.get(0));
+    }
+    if source.strategy() == BLOCK_BIOME_STRATEGY {
+        let start = if layer == 0 { 0 } else { 15 * 256 };
+        let cells: Vec<_> = (0..4096).map(|i| source.get(start + (i & 255))).collect();
+        return PalettedContainer::from_values(BLOCK_BIOME_STRATEGY, &cells);
     }
     let base = layer * 16;
     let cells: [u32; 64] = std::array::from_fn(|j| source.get(base + (j & 15)));
@@ -252,6 +258,13 @@ impl ChunkFormat {
             has_skylight: dimension.has_skylight,
             biome_map,
             biome_bits,
+            block_biomes: false,
+        }
+    }
+    pub(super) fn with_block_biomes(self, block_biomes: bool) -> Self {
+        Self {
+            block_biomes,
+            ..self
         }
     }
     /// Decodes into chunks of `column`.
@@ -265,6 +278,7 @@ impl ChunkFormat {
     pub(super) fn with_dimension(&self, dimension: &DimensionType) -> Self {
         Self {
             column: self.column,
+            block_biomes: self.block_biomes,
             ..Self::new(dimension, self.biome_map.clone(), self.biome_bits)
         }
     }
@@ -279,6 +293,28 @@ impl ChunkFormat {
         r: &mut Reader<'_>,
         keep: bool,
     ) -> Result<Option<PalettedContainer>, String> {
+        if self.block_biomes {
+            let palette = Paletted::read(
+                r,
+                horizon_protocol::chunk::Strategy::BlockBiomes,
+                self.biome_bits,
+            )
+            .map_err(|e| e.to_string())?;
+            if !keep {
+                return Ok(None);
+            }
+            if palette.bits == 0 {
+                return Ok(Some(PalettedContainer::new(
+                    BLOCK_BIOME_STRATEGY,
+                    self.map_biome(palette.get(0)),
+                )));
+            }
+            let cells: Vec<_> = (0..4096).map(|i| self.map_biome(palette.get(i))).collect();
+            return Ok(Some(PalettedContainer::from_values(
+                BLOCK_BIOME_STRATEGY,
+                &cells,
+            )));
+        }
         let wire = r.u8().map_err(|e| e.to_string())?;
         if wire == 0 {
             let raw = r.varint().map_err(|e| e.to_string())?;
@@ -1481,6 +1517,65 @@ mod tests {
     /// dimension's sections (y 0 to 255 in the Nether), mapped to our biome
     /// table; the blocks stay, and the sections outside the dimension take
     /// its nearest biomes as a chunk packet's do.
+    #[test]
+    fn block_biomes_cross_section_boundaries_without_resampling() {
+        let dim = DimensionType::vanilla("minecraft:overworld");
+        let format = ChunkFormat::new(&dim, vec![0, 7, 9], 2)
+            .with_block_biomes(true)
+            .with_dimension(&dim);
+        let mut boxed = packet(0, 1);
+        let C::LevelChunkWithLight(p) = &mut *boxed else {
+            unreachable!()
+        };
+        // One-bit local palette, 64 big-endian longs. Mark x=1 at the
+        // bottom and x=z=y=15 at the top. Following sections are uniform.
+        let mut bytes = vec![16, 0, 0, 0, 0, 1, 1, 2, 1, 2];
+        bytes.extend(2u64.to_be_bytes());
+        bytes.extend([0; 62 * 8]);
+        bytes.extend((1u64 << 63).to_be_bytes());
+        for _ in 1..24 {
+            bytes.extend([16, 0, 0, 0, 0, 1, 0, 1]);
+        }
+        p.chunk.buffer = bytes;
+        let chunk = format.column(p).unwrap();
+        assert_eq!(chunk.biome(0, -64, 0), 7);
+        assert_eq!(chunk.biome(1, -64, 0), 9);
+        assert_eq!(chunk.biome(15, -49, 15), 9);
+        assert_eq!(chunk.biome(15, -48, 15), 7);
+        assert_eq!(chunk.biome(15, 319, 15), 7);
+        assert_eq!(chunk.get(1, -48, 0), 1);
+    }
+
+    #[test]
+    fn block_biomes_update_and_pad_at_block_resolution() {
+        let dim = DimensionType::vanilla("minecraft:the_nether");
+        let format = ChunkFormat::new(&dim, vec![0, 7, 9], 2).with_block_biomes(true);
+        let mut chunk = Chunk::empty(2, -3);
+        // Four bits still select a palette in the 779 layout.
+        let mut bytes = vec![4, 2, 1, 2];
+        bytes.extend(0x10u64.to_be_bytes());
+        bytes.extend([0; 255 * 8]);
+        for _ in 1..dim.sections() - 1 {
+            bytes.extend([0, 1]);
+        }
+        bytes.extend([4, 2, 1, 2]);
+        bytes.extend([0; 255 * 8]);
+        bytes.extend((1u64 << 60).to_be_bytes());
+        let mut data = play::ChunkBiomeData {
+            pos: [2, -3],
+            buffer: bytes,
+        };
+        format.replace_biomes(&mut chunk, &data).unwrap();
+        assert_eq!(chunk.biome(1, -1, 0), 9);
+        assert_eq!(chunk.biome(0, -1, 0), 7);
+        assert_eq!(chunk.biome(15, 256, 15), 9);
+        assert_eq!(chunk.biome(14, 256, 15), 7);
+        data.buffer[2] = 2;
+        data.buffer.pop();
+        assert!(format.replace_biomes(&mut chunk, &data).is_err());
+        assert_eq!(chunk.biome(0, 0, 0), 7);
+    }
+
     #[test]
     fn chunks_biomes_replace_a_columns_biomes() {
         let nether = DimensionType::vanilla("minecraft:the_nether");

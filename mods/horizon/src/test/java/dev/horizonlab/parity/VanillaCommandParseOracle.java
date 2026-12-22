@@ -25,7 +25,10 @@ import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -73,7 +76,7 @@ public final class VanillaCommandParseOracle {
     static final String[] OBJECTIVES = {"kills", "health", "obj"};
     static final String[] TRACKED = {"#total", "Steve", "fake"};
 
-    static final class Src extends CommandSourceStack {
+    static final class Src extends CommandSourceStack implements SuggestionContext {
         final RegistryAccess access;
         final HolderLookup.Provider lookup;
         Src(MinecraftServer server, PermissionSet perms, RegistryAccess access, HolderLookup.Provider lookup) {
@@ -84,15 +87,34 @@ public final class VanillaCommandParseOracle {
             this.access = access;
             this.lookup = lookup;
         }
-        @Override public Collection<String> getOnlinePlayerNames() { return new ArrayList<>(List.of(PLAYERS)); }
-        @Override public Collection<String> getSelectedEntities() { return new ArrayList<>(List.of(SELECTED)); }
-        @Override public Collection<String> getAllTeams() { return new ArrayList<>(List.of(TEAMS)); }
-        @Override public RegistryAccess registryAccess() { return access; }
+        @Override public Collection<String> onlinePlayerNames() { return new ArrayList<>(List.of(PLAYERS)); }
+        @Override public Collection<String> selectedEntities() { return new ArrayList<>(List.of(SELECTED)); }
+        @Override public Collection<String> allTeams() { return new ArrayList<>(List.of(TEAMS)); }
+        @Override public HolderLookup.Provider holderLookups() { return lookup; }
+        @Override public net.minecraft.core.HolderGetter.Provider holderGetters() { return lookup; }
+        @Override public Level level() { return getLevel(); }
+        @Override public MinecraftServer server() { return getServer(); }
+        @Override public Vec3 position() { return getPosition(); }
+        @Override public net.minecraft.world.entity.Entity entity() { return getEntity(); }
+        @Override public java.util.stream.Stream<net.minecraft.resources.Identifier> availableSounds() {
+            return BuiltInRegistries.SOUND_EVENT.stream().map(net.minecraft.sounds.SoundEvent::location);
+        }
+        @Override public java.util.stream.Stream<net.minecraft.resources.Identifier> availablePostEffects() {
+            return java.util.stream.Stream.empty();
+        }
+        @Override public CompletableFuture<Suggestions> suggestObjectiveNames(CommandContext<?> context, SuggestionsBuilder builder) {
+            return SuggestionContext.suggest(OBJECTIVES, builder);
+        }
+        @Override public CompletableFuture<Suggestions> customSuggestion(CommandContext<?> context) {
+            return Suggestions.empty();
+        }
         @Override public Set<ResourceKey<Level>> levels() { return Set.of(Level.OVERWORLD, Level.NETHER, Level.END); }
         @Override public FeatureFlagSet enabledFeatures() { return FeatureFlags.VANILLA_SET; }
-        @Override public <E> java.util.concurrent.CompletableFuture<Suggestions> suggestRegistryElements(ResourceKey<? extends Registry<E>> key, SharedSuggestionProvider.ElementSuggestionType elements, com.mojang.brigadier.suggestion.SuggestionsBuilder builder, com.mojang.brigadier.context.CommandContext<?> context, java.util.function.Predicate<E> filter) {
-            java.util.Optional<? extends HolderLookup<E>> registry = access.lookup(key);
-            if (registry.isEmpty()) registry = lookup.lookup(key);
+        @Override public <E> CompletableFuture<Suggestions> suggestRegistryElements(
+                CommandContext<?> context, ResourceKey<? extends Registry<? extends E>> key,
+                SuggestionContext.ElementSuggestionType elements, SuggestionsBuilder builder,
+                java.util.function.Predicate<E> filter) {
+            var registry = lookup.lookup(key);
             if (registry.isEmpty()) return Suggestions.empty();
             this.suggestRegistryElements(registry.get(), elements, builder, filter);
             return builder.buildFuture();
@@ -143,14 +165,14 @@ public final class VanillaCommandParseOracle {
             return;
         }
         FeatureFlagSet features = FeatureFlags.VANILLA_SET;
-        CommandBuildContext buildContext = CommandBuildContext.simple(lookup, features);
+        CommandBuildContext buildContext = CommandBuildContext.simple(features);
         // `tree OUT_DIR ALL` exports the tree of every command (dedicated and integrated).
         var selection = args[0].equals("tree") && args.length > 2 ? Commands.CommandSelection.valueOf(args[2]) : Commands.CommandSelection.INTEGRATED;
-        Commands commands = new Commands(selection, buildContext);
-        CommandDispatcher<CommandSourceStack> dispatcher = commands.getDispatcher();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        Commands.registerVanillaCommands(dispatcher, selection, buildContext);
 
         if (args[0].equals("tree")) {
-            Files.writeString(out.resolve("tree.json"), net.minecraft.commands.synchronization.ArgumentUtils.serializeNodeToJson(dispatcher, dispatcher.getRoot()).toString());
+            Files.writeString(out.resolve("tree.json"), net.minecraft.commands.ArgumentUtils.serializeNodeToJson(dispatcher, dispatcher.getRoot()).toString());
             return;
         }
         MinecraftServer server = (MinecraftServer) unsafe.allocateInstance(DedicatedServer.class);

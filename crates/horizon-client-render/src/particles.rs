@@ -141,9 +141,12 @@ enum Behaviour {
         done: bool,
     },
     BubblePop,
-    BubbleColumnUp,
+    BubbleColumnUp {
+        pop_chance: f32,
+    },
     CurrentDown {
         angle: f32,
+        radius: f32,
     },
     SuspendedTown,
     Portal {
@@ -188,6 +191,10 @@ enum Behaviour {
     },
     FallingDust {
         rot_speed: f32,
+    },
+    Freezing {
+        rot_speed: f32,
+        landed: bool,
     },
     DragonBreath {
         hit_ground: bool,
@@ -2126,6 +2133,31 @@ impl ParticleEngine {
                 q.set = set;
                 q
             }
+            // FreezingParticle.Provider / FreezingParticle: random sprite from
+            // the set, jittered slow motion, decaying roll and 20 ticks left
+            // once it lands.
+            T::Freezing => {
+                let sprite = self.sprite_from_set_index(set);
+                let mut q = Particle::moving(r, ty, p, v);
+                q.velocity = [
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01),
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01 * 0.25),
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01),
+                ];
+                q.gravity = 0.125;
+                q.friction = 1.0;
+                q.size *= 0.9f32 * 0.9f32;
+                let base = (32.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
+                q.lifetime = (base as f32 * 0.9).max(10.0) as i32;
+                let rot_speed = (r.next_float() - 0.5) * 0.1;
+                q.roll = rot_speed * 5.0;
+                q.sprite = sprite;
+                q.behaviour = Behaviour::Freezing {
+                    rot_speed,
+                    landed: false,
+                };
+                q
+            }
             T::Smoke
             | T::LargeSmoke
             | T::WhiteSmoke
@@ -2169,15 +2201,14 @@ impl ParticleEngine {
                     _ => {
                         // WhiteAshParticle.Provider draws the motion.
                         let pr = &mut self.random;
-                        let xa =
-                            f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1;
+                        let rand_dir = |pr: &mut LegacyRandom| 2.0 * pr.next_float() - 1.0;
+                        let xa = f64::from(rand_dir(pr)) * -1.9 * f64::from(rand_dir(pr)) * 0.1;
                         let ya = f64::from(pr.next_float())
                             * -0.5
                             * f64::from(pr.next_float())
                             * 0.1
                             * 5.0;
-                        let za =
-                            f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1;
+                        let za = f64::from(rand_dir(pr)) * -1.9 * f64::from(rand_dir(pr)) * 0.1;
                         ([0.1, -0.1, 0.1], 1.0, 0.0, 20, 0.0125, false, [xa, ya, za])
                     }
                 };
@@ -2533,7 +2564,14 @@ impl ParticleEngine {
                 }
                 if matches!(
                     ty,
-                    T::DrippingObsidianTear | T::FallingObsidianTear | T::LandingObsidianTear
+                    T::DrippingObsidianTear
+                        | T::FallingObsidianTear
+                        | T::LandingObsidianTear
+                        | T::DrippingLava
+                        | T::FallingLava
+                        | T::LandingLava
+                        | T::DrippingDripstoneLava
+                        | T::FallingDripstoneLava
                 ) {
                     q.light = Light::Block15;
                 }
@@ -2581,7 +2619,9 @@ impl ParticleEngine {
                     q.gravity = -0.125;
                     q.friction = 0.85;
                     q.lifetime = (40.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                    q.behaviour = Behaviour::BubbleColumnUp;
+                    q.behaviour = Behaviour::BubbleColumnUp {
+                        pop_chance: o.scale,
+                    };
                 }
                 q
             }
@@ -2623,7 +2663,10 @@ impl ParticleEngine {
                 q.set_size(0.02, 0.02);
                 q.size *= r.next_float() * 0.6 + 0.2;
                 q.gravity = 0.002;
-                q.behaviour = Behaviour::CurrentDown { angle: 0.0 };
+                q.behaviour = Behaviour::CurrentDown {
+                    angle: 0.0,
+                    radius: o.scale,
+                };
                 q
             }
             T::Underwater | T::CrimsonSpore | T::WarpedSpore | T::SporeBlossomAir => {
@@ -4119,12 +4162,28 @@ impl ParticleEngine {
                     done,
                 };
             }
-            Behaviour::BubbleColumnUp => {
+            Behaviour::BubbleColumnUp { pop_chance } => {
                 p.base_tick(level);
                 if !p.removed
                     && level.fluid_kind(ParticleLevel::block_at(p.position)) != Fluid::Water
                 {
                     p.removed = true;
+                    if self.level_random.next_float() < pop_chance {
+                        self.add_with(
+                            &ParticleOptions::simple(ParticleType::BubblePop),
+                            p.position,
+                            [0.0; 3],
+                            false,
+                            true,
+                        );
+                        self.sounds.push((
+                            "minecraft:block.bubble_column.bubble_pop",
+                            p.position,
+                            1.0,
+                            1.0,
+                            false,
+                        ));
+                    }
                 }
             }
             Behaviour::BubblePop => {
@@ -4139,7 +4198,7 @@ impl ParticleEngine {
                 p.move_by(level, p.velocity);
                 self.sprite_from_age(p);
             }
-            Behaviour::CurrentDown { angle } => {
+            Behaviour::CurrentDown { angle, radius } => {
                 p.previous = p.position;
                 let age = p.age;
                 p.age += 1;
@@ -4147,8 +4206,8 @@ impl ParticleEngine {
                     p.removed = true;
                     return;
                 }
-                p.velocity[0] += f64::from(0.6 * angle.cos());
-                p.velocity[2] += f64::from(0.6 * angle.sin());
+                p.velocity[0] += f64::from(radius * trig::cos(f64::from(angle)));
+                p.velocity[2] += f64::from(radius * trig::sin(f64::from(angle)));
                 p.velocity[0] *= 0.07;
                 p.velocity[2] *= 0.07;
                 p.move_by(level, p.velocity);
@@ -4159,6 +4218,7 @@ impl ParticleEngine {
                 }
                 p.behaviour = Behaviour::CurrentDown {
                     angle: angle + 0.08,
+                    radius,
                 };
             }
             Behaviour::SuspendedTown => {
@@ -4428,6 +4488,7 @@ impl ParticleEngine {
                         for c in &mut p.velocity {
                             *c *= f;
                         }
+                        p.age += 1;
                     }
                 }
                 p.behaviour = Behaviour::Leaves {
@@ -4458,6 +4519,29 @@ impl ParticleEngine {
                 p.move_by(level, p.velocity);
                 p.velocity[1] -= f64::from(0.003f32);
                 p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
+            }
+            Behaviour::Freezing { rot_speed, landed } => {
+                p.previous = p.position;
+                let age = p.age;
+                p.age += 1;
+                if age >= p.lifetime {
+                    p.removed = true;
+                    return;
+                }
+                p.o_roll = p.roll;
+                p.roll += std::f32::consts::PI
+                    * rot_speed
+                    * 2.0
+                    * horizon_core::jmath::exp(f64::from(p.age as f32 / -8.0)) as f32;
+                let mut landed = landed;
+                if p.on_ground && !landed {
+                    p.lifetime = p.age + 20;
+                    landed = true;
+                }
+                p.move_by(level, p.velocity);
+                p.velocity[1] -= f64::from(0.003f32);
+                p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
+                p.behaviour = Behaviour::Freezing { rot_speed, landed };
             }
             Behaviour::SquidInk => {
                 // SimpleAnimatedParticle.tick, then SquidInkParticle's.

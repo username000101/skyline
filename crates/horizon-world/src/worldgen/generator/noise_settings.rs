@@ -51,6 +51,19 @@ fn heights(settings_json: &Value, level: Option<(i32, i32)>) -> Result<Heights, 
     })
 }
 
+// 26.4 removed default_block. The native column and terrain paths need
+// the unconditional terminal block even when a surface rule is skipped.
+fn terminal_block(mut rule: &MaterialRule) -> Option<BlockStateId> {
+    loop {
+        match rule {
+            MaterialRule::Block(state) => return Some(*state),
+            MaterialRule::Reference(inner) => rule = inner,
+            MaterialRule::Sequence(rules) => rule = rules.last()?,
+            _ => return None,
+        }
+    }
+}
+
 impl GeneratorData {
     pub(super) fn decode_noise_settings(
         &self,
@@ -63,21 +76,6 @@ impl GeneratorData {
         let heights = heights(settings_json, level)?;
         let codec = crate::registry::BlockStateJsonCodec::new(registry, data.integers.clone())
             .map_err(|e| resource(e.to_string()))?;
-        let settings = Settings {
-            noise_min_y: heights.min_y,
-            noise_height: heights.height,
-            level_min_y: heights.level_min_y,
-            level_height: heights.level_height,
-            sea_level: heights.sea_level,
-            default_block: state(&codec, &settings_json["default_block"])?,
-            default_fluid: state(&codec, &settings_json["default_fluid"])?,
-            legacy: settings_json["legacy_random_source"]
-                .as_bool()
-                .unwrap_or(false),
-            disable_mob_generation: settings_json["disable_mob_generation"]
-                .as_bool()
-                .unwrap_or(false),
-        };
         let mut densities = DensityRegistry::from_json(&data.noises, &data.densities)?;
         let router =
             NoiseRouter::from_json(&settings_json["noise_router"].to_string(), &mut densities)?;
@@ -106,13 +104,16 @@ impl GeneratorData {
             .filter(|v| !v.is_null())
             .map(|v| AquiferConfig::from_json(&v.to_string(), &mut densities))
             .transpose()?;
+        let legacy = settings_json["legacy_random_source"]
+            .as_bool()
+            .unwrap_or(false);
         let mut library = MaterialRuleLibrary::from_json(
             &data.rules,
             &data.conditions,
             &codec,
             densities,
             seed,
-            settings.legacy,
+            legacy,
         )?;
         let router = library.compile_router(router)?;
         let debug_density = debug_functions
@@ -127,6 +128,22 @@ impl GeneratorData {
             .as_str()
             .ok_or_else(|| resource("material_rule"))?;
         let rule = library.rule(rule_name)?;
+        let settings = Settings {
+            noise_min_y: heights.min_y,
+            noise_height: heights.height,
+            level_min_y: heights.level_min_y,
+            level_height: heights.level_height,
+            sea_level: heights.sea_level,
+            default_block: match settings_json.get("default_block") {
+                Some(explicit) => state(&codec, explicit)?,
+                None => terminal_block(&rule)
+                    .ok_or_else(|| resource("material rule has no unconditional final block"))?,
+            },
+            default_fluid: state(&codec, &settings_json["default_fluid"])?,
+            disable_mob_generation: settings_json["disable_mob_generation"]
+                .as_bool()
+                .unwrap_or(false),
+        };
         let spawn_target = match settings_json.get("spawn_target") {
             Some(Value::Array(points)) => points
                 .iter()
@@ -167,6 +184,17 @@ mod tests {
     fn read(min_y: i64, height: i64, sea_level: i64) -> Result<Heights, String> {
         let settings = json!({"noise": {"min_y": min_y, "height": height}, "sea_level": sea_level});
         heights(&settings, None).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn material_fallback_follows_the_last_rule_through_references() {
+        let block = MaterialRule::Block(BlockStateId(17));
+        let rule = MaterialRule::Sequence(vec![
+            MaterialRule::Sequence(Vec::new()),
+            MaterialRule::Reference(Arc::new(block)),
+        ]);
+        assert_eq!(terminal_block(&rule), Some(BlockStateId(17)));
+        assert_eq!(terminal_block(&MaterialRule::Sequence(Vec::new())), None);
     }
 
     #[test]

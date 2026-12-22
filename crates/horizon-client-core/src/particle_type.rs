@@ -88,6 +88,7 @@ particle_types! {
     Poof = "poof",
     Explosion = "explosion",
     ExplosionEmitter = "explosion_emitter",
+    Freezing = "freezing",
     CampfireCosySmoke = "campfire_cosy_smoke",
     CampfireSignalSmoke = "campfire_signal_smoke",
     Note = "note",

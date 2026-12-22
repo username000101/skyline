@@ -23,12 +23,11 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.SupportType;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.block.grower.TreeGrower;
 
 /**
  * Original exporter of the block-behaviour inputs Horizon's level simulation needs:
@@ -91,15 +90,24 @@ public final class VanillaBlockBehaviourExporter {
                 }
             }
             return o;
-        } else if (depth > 0 && v instanceof SoundType sound) {
-            var o = new JsonObject();
-            o.addProperty("volume", sound.getVolume());
-            o.addProperty("pitch", sound.getPitch());
-            o.addProperty("break", sound.getBreakSound().location().toString());
-            o.addProperty("place", sound.getPlaceSound().location().toString());
-            return o;
         } else if (v instanceof net.minecraft.core.particles.ParticleType<?> particle) {
             return new JsonPrimitive(BuiltInRegistries.PARTICLE_TYPE.getKey(particle).toString());
+        } else if (depth > 0 && v instanceof TreeGrower grower) {
+            // 26.4 removed TreeGrower.name. Match the actual singleton, since
+            // several growers can share features and some have no shortest tree.
+            for (Field field : TreeGrower.class.getFields()) {
+                if (field.getType() != TreeGrower.class || !Modifier.isStatic(field.getModifiers())) continue;
+                try {
+                    if (field.get(null) == grower) {
+                        var result = fields(v, Object.class);
+                        result.addProperty("name", field.getName().toLowerCase(java.util.Locale.ROOT));
+                        return result;
+                    }
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+            }
+            throw new AssertionError("Unregistered tree grower " + grower);
         } else if (depth > 0 && v.getClass().getName().startsWith("net.minecraft.world.level.block.grower.")) {
             return fields(v, Object.class);
         }
@@ -195,7 +203,7 @@ public final class VanillaBlockBehaviourExporter {
             var fluid = state.getFluidState();
             int fluidId = BuiltInRegistries.FLUID.getId(fluid.getType());
             int fluidAmount = fluid.getAmount();
-            boolean falling = fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING);
+            boolean falling = fluid.isFalling();
             // Weak/strong signals over an empty level, packed 4 bits per direction.
             long weak = 0;
             long strong = 0;
@@ -219,6 +227,7 @@ public final class VanillaBlockBehaviourExporter {
             o.add(strong);
             o.add(signalError);
             o.add(state.instrument().name());
+            o.add(fluid.isSource());
             states.add(o);
         }
         return states;

@@ -263,6 +263,11 @@ impl Default for ColumnLayout {
 
 /// Biomes are 4x4x4 containers with 16-bit IDs, including saved placeholders.
 pub const BIOME_STRATEGY: Strategy = Strategy::biomes(16);
+/// Resolved 16³ biomes use the block container layout with client biome IDs.
+pub const BLOCK_BIOME_STRATEGY: Strategy = Strategy {
+    kind: horizon_core::paletted::Kind::BlockBiomes,
+    global_bits: 16,
+};
 
 /// Bits of the block states' global palette: 16 for vanilla's 35,723 states
 /// (what vanilla servers and clients send), more when content mods add states
@@ -1510,6 +1515,12 @@ impl Chunk {
             }
         }
     }
+    /// The network format is uniform across a column, including padded sections.
+    pub(crate) fn has_block_biomes(&self) -> bool {
+        self.sections
+            .first()
+            .is_some_and(|s| s.biomes.strategy() == BLOCK_BIOME_STRATEGY)
+    }
     /// Biome table index at a block position (`ChunkAccess.getNoiseBiome` with
     /// the quart y clamped to the column).
     #[inline(always)]
@@ -1519,6 +1530,19 @@ impl Chunk {
     /// Sets the biome of one quart cell (`qy` counts from the column's bottom).
     pub fn set_biome_cell(&mut self, qx: i32, qy: i32, qz: i32, biome: u16) {
         let section = Arc::make_mut(&mut self.sections[(qy >> 2) as usize]);
+        if section.biomes.strategy() == BLOCK_BIOME_STRATEGY {
+            let start = (((qy & 3) << 10) | ((qz & 3) << 6) | ((qx & 3) << 2)) as usize;
+            for dy in 0..4 {
+                for dz in 0..4 {
+                    for dx in 0..4 {
+                        section
+                            .biomes
+                            .set(start + dy * 256 + dz * 16 + dx, u32::from(biome));
+                    }
+                }
+            }
+            return;
+        }
         section.biomes.set(
             ((qy & 3) << 4 | (qz & 3) << 2 | (qx & 3)) as usize,
             u32::from(biome),
@@ -1535,10 +1559,16 @@ pub(crate) fn biome_in_sections(
     y: i32,
     z: i32,
 ) -> u16 {
-    let qy = ((y - min_y) >> 2).clamp(0, sections.len() as i32 * 4 - 1);
-    sections[(qy >> 2) as usize]
-        .biomes
-        .get(((qy & 3) << 4 | ((z & 15) >> 2) << 2 | (x & 15) >> 2) as usize) as u16
+    let dy = y
+        .saturating_sub(min_y)
+        .clamp(0, sections.len() as i32 * 16 - 1);
+    let biomes = &sections[(dy >> 4) as usize].biomes;
+    let index = if biomes.strategy() == BLOCK_BIOME_STRATEGY {
+        (dy & 15) << 8 | (z & 15) << 4 | (x & 15)
+    } else {
+        ((dy & 15) >> 2) << 4 | ((z & 15) >> 2) << 2 | (x & 15) >> 2
+    };
+    biomes.get(index as usize) as u16
 }
 
 /// A proto chunk saved before it became final. Decoration writes into a

@@ -375,6 +375,26 @@ impl Loader<'_> {
                     coordinate: integer(req(&object, "coordinate")?)?,
                     input: self.input(&object, "input", depth)?,
                 },
+                "minecraft:upscale" => {
+                    // All shipped 26.4.1 graphs use linear interpolation and
+                    // identical horizontal spacing. Never approximate other modes.
+                    let cell = |key| -> Result<i32, DecodeError> {
+                        let axis: Fields<'_> = serde_json::from_str(req(&object, key)?.get())?;
+                        if string(req(&axis, "mode")?)? != "interpolate_linear" {
+                            return Err(DecodeError::Field("unsupported upscale mode"));
+                        }
+                        int_range(req(&axis, "cell_size")?, "cell_size", 1, i32::MAX)
+                    };
+                    let xz = cell("x")?;
+                    if cell("z")? != xz {
+                        return Err(DecodeError::Field("asymmetric upscale cells"));
+                    }
+                    GraphNode::Interpolated {
+                        input: self.input(&object, "input", depth)?,
+                        xz,
+                        y: cell("y")?,
+                    }
+                }
                 "minecraft:interpolated" => GraphNode::Interpolated {
                     input: self.input(&object, "input", depth)?,
                     xz: int_range(req(&object, "cell_size_xz")?, "cell_size_xz", 1, i32::MAX)?,
@@ -588,6 +608,33 @@ mod tests {
         densities.remove("minecraft:z");
         assert!(DensityRegistry::from_json(&BTreeMap::new(), &densities).is_err());
     }
+    #[test]
+    fn upscale_decodes_linear_cells_without_coercing_other_modes() {
+        let json = r#"{"type":"minecraft:upscale","input":0.5,
+            "x":{"mode":"interpolate_linear","cell_size":4},
+            "y":{"mode":"interpolate_linear","cell_size":8},
+            "z":{"mode":"interpolate_linear","cell_size":4}}"#;
+        let decode = |raw: &str| {
+            DensityRegistry::from_json(
+                &BTreeMap::new(),
+                &BTreeMap::from([("minecraft:a".into(), raw.into())]),
+            )
+        };
+        let registry = decode(json).unwrap();
+        let root = registry.value("minecraft:a").unwrap();
+        let compiler = DensityCompiler::new(registry.into_graph());
+        assert_eq!(
+            compiler
+                .compile_raw(root)
+                .unwrap()
+                .sample_value(&mut SamplerContext::default(), [-3, 5, 1])
+                .unwrap(),
+            0.5
+        );
+        assert!(decode(&json.replace("interpolate_linear", "nearest_neighbor")).is_err());
+        assert!(decode(&json.replacen(":4", ":2", 1)).is_err());
+    }
+
     #[test]
     fn codec_validation_rejects_invalid_gradients_intervals_and_splines() {
         for json in [

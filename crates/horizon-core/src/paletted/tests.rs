@@ -722,7 +722,7 @@ fn index_check_matches_an_entry_by_entry_scan() {
         let entries = strategy.entries();
         let max_len = match strategy.kind {
             Kind::Blocks => 256,
-            Kind::Biomes => 8,
+            Kind::Biomes | Kind::BlockBiomes => 8,
         };
         for len in 2..=max_len {
             let bits = match strategy.config(ceil_log2(len)) {

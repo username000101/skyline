@@ -120,9 +120,9 @@ pub struct ClientSession {
 const ORB_LOOKAHEAD: u8 = 8;
 
 /// `minecraft:brewing_stand` in the pinned `minecraft:menu` registry.
-const BREWING_STAND_MENU: i32 = 11;
+const BREWING_STAND_MENU: i32 = 12;
 /// `minecraft:enchantment` in the pinned `minecraft:menu` registry.
-const ENCHANTMENT_MENU: i32 = 13;
+const ENCHANTMENT_MENU: i32 = 14;
 
 /// A position, yaw and pitch.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2126,17 +2126,17 @@ mod tests {
         w.varint(1);
         w.string("minecraft:furnace_input");
         w.varint(2);
-        w.varint(1012); // diamond; 836 in 1.21.4
-        w.varint(72); // 1.21.4 lacks it
+        w.varint(1035); // diamond; 836 in 1.21.4
+        w.varint(84); // 1.21.4 lacks it
         w.varint(4);
-        HolderSet::Items(vec![1012, 72]).write(&mut w);
-        SlotDisplay::ItemStack(crate::item::Stack::new(1012, 2)).write(&mut w);
+        HolderSet::Items(vec![1035, 84]).write(&mut w);
+        SlotDisplay::ItemStack(crate::item::Stack::new(1035, 2)).write(&mut w);
         HolderSet::Tag("minecraft:planks".into()).write(&mut w);
-        SlotDisplay::Item(72).write(&mut w);
-        HolderSet::Items(vec![72]).write(&mut w); // nothing left to input
-        SlotDisplay::Item(1012).write(&mut w);
+        SlotDisplay::Item(84).write(&mut w);
+        HolderSet::Items(vec![84]).write(&mut w); // nothing left to input
+        SlotDisplay::Item(1035).write(&mut w);
         // a result the client has no item for: kept, shown empty, so the positions stay aligned
-        HolderSet::Items(vec![1012]).write(&mut w);
+        HolderSet::Items(vec![1035]).write(&mut w);
         SlotDisplay::Item(5000).write(&mut w);
         let s = ClientSession::new(ServerVersion::V1_21_4);
         s.writing.store(to_u8(State::Play), Ordering::Release);
@@ -2189,9 +2189,9 @@ mod tests {
         w.varint(1);
         w.varint(3);
         w.varint(4);
-        w.varint(63);
+        w.varint(75);
         w.varint(4);
-        w.varint(63);
+        w.varint(75);
         w.varint(0);
         w.varint(0);
         w.varint(0);
@@ -2228,54 +2228,54 @@ mod tests {
         }
     }
 
-    /// 1.21.8 (item display type 2): the recipe showing cinnabar (pinned 40, no counterpart and no stand-in) is
-    /// left out and the count follows; the planks recipe keeps its own number (pinned 63, 36 there).
+    /// 1.21.8 (item display type 2): the recipe showing cinnabar (pinned 52, no counterpart and no stand-in) is
+    /// left out and the count follows; the planks recipe keeps its own number (pinned 75, 36 there).
     #[test]
     fn a_recipe_with_an_item_1_21_8_lacks_is_left_out_of_the_book() {
-        let sent = book_down(ServerVersion::V1_21_8, &book_add(&[(1, 1, 40), (2, 1, 63)])).unwrap();
+        let sent = book_down(ServerVersion::V1_21_8, &book_add(&[(1, 1, 52), (2, 1, 75)])).unwrap();
         // one entry: id 2, stonecutter, item 1, item 36, no group, category 0, no requirements, flags 0, no replace
         assert_eq!(sent, [1, 2, 3, 2, 1, 2, 36, 0, 0, 0, 0, 0, 0]);
         // Only entries with a missing item and no replacement: nothing to send.
         assert_eq!(
-            book_down(ServerVersion::V1_21_8, &book_add(&[(1, 40, 1)])),
+            book_down(ServerVersion::V1_21_8, &book_add(&[(1, 52, 1)])),
             None
         );
     }
 
-    /// An ingredient of the "craftable" filter whose items the client all lacks (pinned 40, cinnabar) would be
+    /// An ingredient of the "craftable" filter whose items the client all lacks (pinned 52, cinnabar) would be
     /// written as an empty list, and 1.21.2 / 1.21.3 crash on it (tested on 1.21.8's ids): the entry is left out. One with an item left
     /// keeps only that item.
     #[test]
     fn an_entry_with_an_ingredient_no_item_of_which_the_client_has_is_left_out() {
         let version = ServerVersion::V1_21_8;
         assert_eq!(
-            book_down(version, &book_add_requirements(&[&[63], &[40]])),
+            book_down(version, &book_add_requirements(&[&[75], &[52]])),
             None
         );
-        let sent = book_down(version, &book_add_requirements(&[&[40, 63]])).unwrap();
+        let sent = book_down(version, &book_add_requirements(&[&[52, 75]])).unwrap();
         // ... has requirements (1), one ingredient (1) of one item (2), its id, flags 0, no replace (0)
         let tail = &sent[sent.len() - 6..];
         assert_eq!(tail, [1, 1, 2, 36, 0, 0], "{sent:?}");
     }
 
     /// An explicit "craftable" ingredient names only the items the client has as they are. A stand-in (pinned
-    /// poplar planks, 72, shown as birch planks) would let the client count birch planks the server's recipe does
+    /// poplar planks, 84, shown as birch planks) would let the client count birch planks the server's recipe does
     /// not take, and show the recipe as craftable.
     #[test]
     fn a_recipe_book_ingredient_names_no_stand_in() {
-        let sent = book_down(ServerVersion::V1_21_8, &book_add_requirements(&[&[63, 72]])).unwrap();
+        let sent = book_down(ServerVersion::V1_21_8, &book_add_requirements(&[&[75, 84]])).unwrap();
         // ... has requirements (1), one ingredient (1) of one item (2), planks (36), flags 0, no replace (0)
         let tail = &sent[sent.len() - 6..];
         assert_eq!(tail, [1, 1, 2, 36, 0, 0], "{sent:?}");
     }
 
-    /// 1.21.8 is shown pinned oak planks (63) as themselves and poplar planks (72) as a stand-in; the pinned
+    /// 1.21.8 is shown pinned oak planks (75) as themselves and poplar planks (84) as a stand-in; the pinned
     /// version is shown every item as itself.
     #[test]
     fn an_older_client_is_shown_an_item_as_itself_or_not() {
-        assert!(ServerVersion::V1_21_8.shows_item(63));
-        assert!(!ServerVersion::V1_21_8.shows_item(72));
-        assert!(ServerVersion::Current.shows_item(72));
+        assert!(ServerVersion::V1_21_8.shows_item(75));
+        assert!(!ServerVersion::V1_21_8.shows_item(84));
+        assert!(ServerVersion::Current.shows_item(84));
     }
 
     /// A tag ingredient of the "craftable" filter that holds no item the client has (the session saw the item tags
@@ -2291,11 +2291,11 @@ mod tests {
                 tags: vec![
                     configuration::TagEntry {
                         name: "minecraft:poplar_logs".into(),
-                        ids: vec![40],
+                        ids: vec![52],
                     },
                     configuration::TagEntry {
                         name: "minecraft:planks".into(),
-                        ids: vec![63],
+                        ids: vec![75],
                     },
                 ],
             }],
@@ -2320,7 +2320,7 @@ mod tests {
     }
 
     /// A tag-less list of items in a display reaches 1.21.2 to 26.1 as a composite of item displays; the
-    /// item it lacks (pinned 40, cinnabar) went out as the id -1, which the client refuses ("No value with id -1").
+    /// item it lacks (pinned 52, cinnabar) went out as the id -1, which the client refuses ("No value with id -1").
     #[test]
     fn an_item_list_display_leaves_out_the_items_an_older_client_lacks() {
         let list = |items: &[i32]| {
@@ -2333,7 +2333,7 @@ mod tests {
             w.varint(items.len() as i32 + 1);
             items.iter().for_each(|&i| w.varint(i));
             w.varint(4);
-            w.varint(63);
+            w.varint(75);
             w.varint(0);
             w.varint(0);
             w.varint(0);
@@ -2343,10 +2343,10 @@ mod tests {
             w.data
         };
         // 1.21.8: composite 7 of one item display (2): planks 36 stays, the missing item is not listed
-        let sent = book_down(ServerVersion::V1_21_8, &list(&[63, 40])).unwrap();
+        let sent = book_down(ServerVersion::V1_21_8, &list(&[75, 52])).unwrap();
         assert_eq!(sent, [1, 7, 3, 7, 1, 2, 36, 2, 36, 0, 0, 0, 0, 0, 0]);
         // 26.1.2 (composite 9, item 4)
-        let sent = book_down(ServerVersion::V26_1, &list(&[40, 63])).unwrap();
+        let sent = book_down(ServerVersion::V26_1, &list(&[52, 75])).unwrap();
         assert_eq!(sent, [1, 7, 3, 10, 1, 4, 36, 4, 36, 0, 0, 0, 0, 0, 0]);
     }
 
@@ -2354,7 +2354,7 @@ mod tests {
     /// The ghost recipe of a missing item is not sent.
     #[test]
     fn a_recipe_with_an_item_26_1_lacks_is_left_out_of_book_and_ghost() {
-        let sent = book_down(ServerVersion::V26_1, &book_add(&[(1, 40, 63), (2, 1, 63)])).unwrap();
+        let sent = book_down(ServerVersion::V26_1, &book_add(&[(1, 52, 75), (2, 1, 75)])).unwrap();
         assert_eq!(sent, [1, 2, 3, 4, 1, 4, 36, 0, 0, 0, 0, 0, 0]);
         let ghost = |result: i32| {
             let mut w = Writer::new();
@@ -2372,8 +2372,8 @@ mod tests {
             )
             .unwrap()
         };
-        assert!(matches!(ghost(40), Sent::Dropped));
-        assert!(matches!(ghost(63), Sent::Rewritten(_)));
+        assert!(matches!(ghost(52), Sent::Dropped));
+        assert!(matches!(ghost(75), Sent::Rewritten(_)));
     }
 
     /// 1.21.2 to 1.21.11 know eight slot display types, numbered otherwise than the pinned eleven: the types
@@ -2918,7 +2918,7 @@ mod tests {
         let s = ClientSession::new(ServerVersion::V1_20_2);
         s.reading.store(to_u8(State::Play), Ordering::Release);
         s.writing.store(to_u8(State::Play), Ordering::Release);
-        for (pinned, older) in [(11, 10), (5, 5)] {
+        for (pinned, older) in [(12, 10), (5, 5)] {
             let packet = play::Clientbound::OpenScreen(play::OpenScreen {
                 container: 1,
                 menu: pinned,
@@ -3306,8 +3306,8 @@ mod tests {
             panic!("not a creative slot");
         };
         let stack = p.item.unwrap();
-        // diamond_sword: 1050 in 26.3; enchantments: component 13.
-        assert_eq!(stack.item, 1050);
+        // diamond_sword: 1073 in 26.4.1; enchantments: component 13.
+        assert_eq!(stack.item, 1073);
         assert_eq!(
             stack.component(component::ENCHANTMENTS),
             Some(&Component::Enchantments(vec![(2, 3)]))
@@ -3738,7 +3738,7 @@ mod tests {
             assert_eq!(data(&s, 3, 0, 2), (0, 2), "{version:?}");
             assert_eq!(data(&s, 3, 7, 2), (7, 2), "{version:?}");
             // Another menu's data is its own.
-            open(&s, 4, 14);
+            open(&s, 4, 15);
             assert_eq!(data(&s, 4, 4, 2), (4, 2), "{version:?}");
             assert_eq!(data(&s, 3, 4, 2), (4, 2), "{version:?} closed");
         }
@@ -3952,9 +3952,9 @@ mod tests {
             });
             let sent = s.clientbound(&p.encode()).unwrap().unwrap();
             let mut r = Reader::new(&sent);
-            // block_update: 8 in both.
+            // block_update is 8 on the 26.2 wire and 9 in 26.4.1.
             assert_eq!(r.varint().unwrap(), 8);
-            match play::Clientbound::decode(8, r.rest()).unwrap() {
+            match play::Clientbound::decode(9, r.rest()).unwrap() {
                 play::Clientbound::BlockUpdate(b) => b.state,
                 other => panic!("{other:?}"),
             }
@@ -3964,9 +3964,9 @@ mod tests {
         assert_eq!(update(8), 8);
         // poplar_log axis=y (167, new in 26.3) shows as birch_log axis=y (146 in 26.3, 143 in 26.2).
         assert_eq!(update(167), 143);
-        // shelf_mushroom (11227, new in 26.3) is solid: it shows as a brown_mushroom_block (9500 in 26.3, 7766 in
+        // shelf_mushroom (11640, new in 26.3) is solid: it shows as a brown_mushroom_block (9500 in 26.3, 7766 in
         // 26.2), not as the brown mushroom players would fall through.
-        assert_eq!(update(11227), 7766);
+        assert_eq!(update(11640), 7766);
     }
 
     #[test]
@@ -3983,12 +3983,12 @@ mod tests {
             let mut payload = Reader::new(r.rest());
             crate::item::Slot::read(&mut payload).unwrap().unwrap().item
         };
-        // diamond: 1012 in 26.3, 926 in 26.2.
-        assert_eq!(slot(1012), 926);
-        // poplar_planks (72, new in 26.3) shows as birch_planks (65 in both).
-        assert_eq!(slot(72), 65);
-        // ocean_monument_map (1239, new in 26.3) is a filled map: filled_map (1238 in 26.3, 1133 in 26.2).
-        assert_eq!(slot(1239), 1133);
+        // diamond: 1035 in 26.4.1, 926 in 26.2.
+        assert_eq!(slot(1035), 926);
+        // poplar_planks (84, new in 26.3) shows as birch_planks (65 in both).
+        assert_eq!(slot(84), 65);
+        // ocean_monument_map (1263, new in 26.3) is a filled map: filled_map (1262 in 26.4.1, 1133 in 26.2).
+        assert_eq!(slot(1263), 1133);
     }
 
     /// Every client through 1.21.6 was disconnected by the first equipment with a component ("NBT at byte 1"):
@@ -4037,9 +4037,9 @@ mod tests {
             })
             .encode()
         };
-        // cushion (33, new in 26.3) has no stand-in; poplar_boat (106) sails as birch_boat (12).
+        // cushion (33, new in 26.3) has no stand-in; poplar_boat (108) sails as birch_boat (12).
         assert_eq!(s.clientbound(&add(33)).unwrap(), None);
-        let sent = s.clientbound(&add(106)).unwrap().unwrap();
+        let sent = s.clientbound(&add(108)).unwrap().unwrap();
         let mut r = Reader::new(&sent);
         // add_entity: 1 in both.
         assert_eq!(r.varint().unwrap(), 1);
@@ -4060,7 +4060,7 @@ mod tests {
         assert_eq!(id, packet_ids::play::serverbound::SET_CREATIVE_MODE_SLOT);
         match play::Serverbound::decode(id, &payload).unwrap() {
             play::Serverbound::SetCreativeModeSlot(p) => {
-                assert_eq!(p.item.map(|i| (i.item, i.count)), Some((1012, 3)));
+                assert_eq!(p.item.map(|i| (i.item, i.count)), Some((1035, 3)));
             }
             other => panic!("{other:?}"),
         }
@@ -4242,9 +4242,9 @@ mod tests {
                 let mut payload = Reader::new(r.rest());
                 crate::item::Slot::read(&mut payload).unwrap().unwrap().item
             };
-            // poplar_planks (72) is birch_planks, ocean_monument_map (1239) a filled_map
-            assert_eq!(slot(72), planks, "{version:?}");
-            assert_eq!(slot(1239), map, "{version:?}");
+            // poplar_planks (84) is birch_planks, ocean_monument_map (1263) a filled_map
+            assert_eq!(slot(84), planks, "{version:?}");
+            assert_eq!(slot(1263), map, "{version:?}");
             let add = |kind: i32| {
                 play::Clientbound::AddEntity(play::AddEntity {
                     id: 5,
@@ -4259,8 +4259,8 @@ mod tests {
                 })
                 .encode()
             };
-            // poplar_boat (106) sails as birch_boat (12); cushion (33) has no stand-in.
-            let sent = s.clientbound(&add(106)).unwrap().unwrap();
+            // poplar_boat (108) sails as birch_boat (12); cushion (33) has no stand-in.
+            let sent = s.clientbound(&add(108)).unwrap().unwrap();
             let mut r = Reader::new(&sent);
             r.varint().unwrap();
             assert_eq!(play::AddEntity::read(&mut r).unwrap().kind, 12);
@@ -4440,10 +4440,10 @@ mod tests {
             block_count: 0,
             knockback: None,
             particle: Particle {
-                id: 36,
+                id: 37,
                 data: Some(D::State(1000)),
             },
-            sound: (703, None),
+            sound: (501, None),
             block_particles: Vec::new(),
             play_sound: true,
         })
@@ -4463,10 +4463,10 @@ mod tests {
         // Back up through 1.21.11's numbering: the ids written must be its own.
         let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
         let particle = Particle::read(&mut r).unwrap();
-        assert_eq!(particle.id, 36);
+        assert_eq!(particle.id, 37);
         assert_eq!(particle.data, Some(D::State(1000)));
         let sound = play::SoundHolder::read(&mut r).unwrap();
-        assert_eq!(sound, (703, None));
+        assert_eq!(sound, (501, None));
     }
 
     #[test]
@@ -4478,7 +4478,7 @@ mod tests {
             block_count: 0,
             knockback: None,
             particle: Particle { id: 30, data: None },
-            sound: (703, None),
+            sound: (501, None),
             block_particles: Vec::new(),
             play_sound: true,
         })
@@ -4509,7 +4509,7 @@ mod tests {
         let cases: [(i32, D, Option<&str>); 16] = [
             (1, D::State(1), Some(concat!("00000001", "01", "01"))),
             (2, D::State(1), Some(concat!("00000001", "02", "01"))),
-            (36, D::State(1), Some(concat!("00000001", "1c", "01"))),
+            (37, D::State(1), Some(concat!("00000001", "1c", "01"))),
             (121, D::State(1), Some(concat!("00000001", "69", "01"))),
             (125, D::State(1), None),
             (
@@ -4517,8 +4517,8 @@ mod tests {
                 D::Color(0x1122_3344),
                 Some(concat!("00000001", "14", "11223344")),
             ),
-            (46, D::Color(0x1122_3344), None),
-            (52, D::Color(0x1122_3344), Some(concat!("00000001", "27"))),
+            (47, D::Color(0x1122_3344), None),
+            (53, D::Color(0x1122_3344), Some(concat!("00000001", "27"))),
             (
                 21,
                 D::ColorScale(0x0011_2233, 1.0),
@@ -4540,18 +4540,18 @@ mod tests {
                 Some(concat!("00000001", "0f")),
             ),
             (
-                56,
+                57,
                 D::ColorPower(0x1122_3344, 1.0),
                 Some(concat!("00000001", "2b")),
             ),
             (15, D::Scalar(1.0), Some(concat!("00000001", "07"))),
             (
-                48,
+                49,
                 D::Scalar(0.5),
                 Some(concat!("00000001", "23", "3f000000")),
             ),
             (115, D::Delay(3), Some(concat!("00000001", "63", "03"))),
-            (59, D::Trail([1.0, 2.0, 3.0], 0x1122_3344, 20), None),
+            (60, D::Trail([1.0, 2.0, 3.0], 0x1122_3344, 20), None),
         ];
         for version in [ServerVersion::V1_20_6, ServerVersion::V1_21_1] {
             for (id, data, tail) in &cases {
@@ -4621,9 +4621,9 @@ mod tests {
         // plain: the count and the particle id are the last bytes; with options the colour and power follow
         assert_eq!(tail(ServerVersion::V1_21_5, 23, power.clone()), "0000010f");
         assert_eq!(tail(ServerVersion::V1_21_8, 15, D::Scalar(1.0)), "00000107");
-        assert_eq!(tail(ServerVersion::V1_21_8, 52, D::Color(7)), "00000129");
+        assert_eq!(tail(ServerVersion::V1_21_8, 53, D::Color(7)), "00000129");
         assert_eq!(tail(ServerVersion::V1_21_10, 23, power), "3f800000");
-        assert_eq!(tail(ServerVersion::V1_21_10, 52, D::Color(7)), "00000007");
+        assert_eq!(tail(ServerVersion::V1_21_10, 53, D::Color(7)), "00000007");
     }
 
     /// 26.2 and older read a decorated pot's `sherds` as a list of the four item ids (26.3: a compound of
@@ -4690,7 +4690,7 @@ mod tests {
         use crate::entity_data::{Particle, ParticleData};
         let trail = play::Clientbound::LevelParticles(play::LevelParticles {
             particle: Particle {
-                id: 59,
+                id: 60,
                 data: Some(ParticleData::Trail([1.5, 2.0, 3.0], 9, 40)),
             },
             override_limiter: false,
@@ -4768,10 +4768,10 @@ mod tests {
             (entity::ACACIA_BOAT, 10, 4),
             (entity::BAMBOO_RAFT, 10, 8),
             (entity::OAK_BOAT, 10, 0),
-            (95, 10, 2),  // pale_oak_boat, a birch to this client
-            (96, 17, 2),  // pale_oak_chest_boat
-            (106, 10, 2), // poplar_boat
-            (107, 17, 2), // poplar_chest_boat
+            (97, 10, 2),  // pale_oak_boat, a birch to this client
+            (98, 17, 2),  // pale_oak_chest_boat
+            (108, 10, 2), // poplar_boat
+            (109, 17, 2), // poplar_chest_boat
             (entity::ACACIA_CHEST_BOAT, 17, 4),
             (entity::BAMBOO_CHEST_RAFT, 17, 8),
             (entity::OAK_CHEST_BOAT, 17, 0),

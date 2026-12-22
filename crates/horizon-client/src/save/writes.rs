@@ -187,7 +187,7 @@ impl SaveDir {
                             }
                         }
                         Record::Tag(root)
-                            if text(root.tag.get("Status"))
+                            if text(super::saved_status(&root.tag))
                                 .is_some_and(|s| s != "minecraft:full" && s != "full") => {}
                         Record::Chunk(..) | Record::Tag(_) => {
                             columns.entry(region).or_default()[word] |= mask;

@@ -2200,10 +2200,11 @@ mod tests {
         mod_platform::testing::with_mods(mods, || {
             let stop = Arc::new(AtomicBool::new(false));
             let (shared, stopped) = (lan.shared.clone(), stop.clone());
-            let accept = mod_platform::testing::inherit_mods(move |listener: &TcpListener| {
-                accept_loop(listener.try_clone().unwrap(), shared.clone(), &stopped);
+            // Pass the nonblocking listener itself, just as Lan::listen does.
+            let accept = mod_platform::testing::inherit_mods(move |_: &()| {
+                accept_loop(listener, shared, &stopped);
             });
-            let worker = spawn_accept(move || accept(&listener)).unwrap();
+            let worker = spawn_accept(move || accept(&())).unwrap();
             // The legacy ping's one byte, which an accepted connection answers.
             let ping = || {
                 let mut socket = TcpStream::connect(address).unwrap();
@@ -2483,7 +2484,7 @@ mod tests {
             lan.shared
                 .status_for(775, 775, None, "play.example.org")
                 .unwrap(),
-            r#"{"description":"Status","players":{"max":8,"online":0},"version":{"name":"26.3","protocol":775}}"#
+            r#"{"description":"Status","players":{"max":8,"online":0},"version":{"name":"26.4.1","protocol":775}}"#
         );
         assert!(lan.shared.take_status_asks().is_empty());
     }
@@ -2516,7 +2517,7 @@ mod tests {
         ask.reply.send(Some(parts)).unwrap();
         assert_eq!(
             asker.join().unwrap().unwrap(),
-            r#"{"description":"Hello","players":{"max":100,"online":3,"sample":[{"id":"12345678-9abc-def0-1234-56789abcdef0","name":"Alice"}]},"version":{"name":"26.3","protocol":775}}"#
+            r#"{"description":"Hello","players":{"max":100,"online":3,"sample":[{"id":"12345678-9abc-def0-1234-56789abcdef0","name":"Alice"}]},"version":{"name":"26.4.1","protocol":775}}"#
         );
     }
 
@@ -2528,7 +2529,7 @@ mod tests {
         parts.hide_players = true;
         assert_eq!(
             lan.shared.render_status(&parts, 775),
-            r#"{"description":"Status","version":{"name":"26.3","protocol":775}}"#
+            r#"{"description":"Status","version":{"name":"26.4.1","protocol":775}}"#
         );
         lan.shared.set_status_hook(true);
         let shared = lan.shared.clone();

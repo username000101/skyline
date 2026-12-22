@@ -33,6 +33,14 @@ def pairs(definitions):
             for a in states:
                 for b in states:
                     yield a, b
+    # Ice checks the neighbor tag independently of exact block identity.
+    for source in definitions.values():
+        if source['rule'] == 'ice':
+            for target in definitions.values():
+                if target['ice_tag'] or target['rule'] == 'ice':
+                    for left in source['states']:
+                        for right in target['states']:
+                            yield left, right
     # Cross-family bars connections, differing materials and tag membership.
     bars = [v for v in definitions.values() if v['rule'] == 'bars']
     for a in bars:

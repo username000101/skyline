@@ -17,6 +17,7 @@ fn a_command_tree_with_a_cycle_is_refused() {
         name: name.into(),
         parser: None,
         suggestions: None,
+        literal_suggestions: Vec::new(),
     };
     let read = |nodes: Vec<CommandNode>| {
         let mut w = Writer::new();
@@ -65,6 +66,7 @@ fn a_command_tree_without_its_root_is_refused() {
         name: String::new(),
         parser: None,
         suggestions: None,
+        literal_suggestions: Vec::new(),
     };
     let read = |nodes: Vec<CommandNode>, root: i32| {
         let mut w = Writer::new();
@@ -126,16 +128,16 @@ fn an_older_servers_award_stats_are_renumbered() {
     let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
     let read = StatList::read(&mut Reader::new(&w.data)).unwrap();
     // The crafted stat for item 99999 has no pinned counterpart and drops out.
-    assert_eq!(read, vec![(1, 1013, 3), (8, 71, 5), (6, 154, 2), (0, 1, 7)]);
+    assert_eq!(read, vec![(1, 1036, 3), (8, 71, 5), (6, 156, 2), (0, 1, 7)]);
 }
 
 #[test]
 fn merchant_cost_predicate_is_a_typed_list_without_patch_counts() {
     // ItemCost.STREAM_CODEC: item=7, count=1, one typed component,
-    // potion_contents=53, potion present (water=0), no color/effects/name.
+    // potion_contents=54, potion present (water=0), no color/effects/name.
     // Result: count=1, item=8, empty component patch. Secondary cost:
     // item=9, count=2, empty predicate, followed by the offer fields.
-    let mut bytes = vec![1, 7, 1, 1, 53, 1, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 2, 0, 0];
+    let mut bytes = vec![1, 7, 1, 1, 54, 1, 0, 0, 0, 0, 1, 8, 0, 0, 1, 9, 2, 0, 0];
     bytes.extend_from_slice(&[0; 4]); // uses
     bytes.extend_from_slice(&2i32.to_be_bytes()); // max uses
     bytes.extend_from_slice(&[0; 16]); // xp, special price, multiplier, demand
@@ -145,7 +147,7 @@ fn merchant_cost_predicate_is_a_typed_list_without_patch_counts() {
     assert_eq!(
         offers[0].cost_a.components,
         vec![(
-            53,
+            54,
             Component::Potion {
                 potion: Some(0),
                 color: None,
@@ -168,14 +170,14 @@ fn a_trade_cost_is_written_in_an_older_clients_item_and_component_ids() {
         ServerVersion,
         ids::{self, Way},
     };
-    // The 1.21.1 tables map 26.3's item 1013 (emerald in the bug report) to 806, its component type 53
+    // The 1.21.1 tables map 26.4.1's item 1036 (emerald in the bug report) to 806, its component type 54
     // (potion_contents) to 31, and item 1 to 1.
     let offers = vec![NetOffer {
         cost_a: NetCost {
-            item: 1013,
+            item: 1036,
             count: 24,
             components: vec![(
-                53,
+                54,
                 Component::Potion {
                     potion: Some(0),
                     color: None,
@@ -212,14 +214,14 @@ fn a_trade_item_an_older_client_lacks_is_shown_as_a_barrier() {
         ServerVersion,
         ids::{self, Way},
     };
-    // 26.3's item 26 (sulfur) has no id and no stand-in in 1.21.6; the barrier (577) is 473 there.
+    // 26.4.1's item 38 (sulfur) has no id and no stand-in in 1.21.6; the barrier (594) is 473 there.
     let offers = vec![NetOffer {
         cost_a: NetCost {
-            item: 26,
+            item: 38,
             count: 2,
             components: Vec::new(),
         },
-        result: Stack::new(26, 1),
+        result: Stack::new(38, 1),
         cost_b: None,
         out_of_stock: false,
         uses: 0,
@@ -430,7 +432,7 @@ fn tracked_waypoint_bytes() {
         color: Some(0xFFFF_5555_u32 as i32),
         target: WaypointTarget::Block([1, -2, 300]),
     });
-    let mut expected = vec![141, 1, 0, 1];
+    let mut expected = vec![142, 1, 0, 1];
     expected.extend(1..=16u8);
     expected.push(17);
     expected.extend(b"minecraft:default");
@@ -438,7 +440,7 @@ fn tracked_waypoint_bytes() {
         1, 0xFF, 0x55, 0x55, 1, 1, 0xFE, 0xFF, 0xFF, 0xFF, 0x0F, 0xAC, 0x02,
     ]);
     assert_eq!(track.encode(), expected);
-    assert_eq!(Clientbound::decode(141, &expected[2..]).unwrap(), track);
+    assert_eq!(Clientbound::decode(142, &expected[2..]).unwrap(), track);
     for target in [
         WaypointTarget::Empty,
         WaypointTarget::Chunk([-3, 4]),
@@ -452,7 +454,7 @@ fn tracked_waypoint_bytes() {
             target,
         });
         let bytes = packet.encode();
-        assert_eq!(Clientbound::decode(141, &bytes[2..]).unwrap(), packet);
+        assert_eq!(Clientbound::decode(142, &bytes[2..]).unwrap(), packet);
     }
 }
 
@@ -466,7 +468,7 @@ fn tracked_waypoint_style_uses_identifier_rules() {
         w.string(style);
         w.bool(false);
         w.varint(0);
-        Clientbound::decode(141, &w.data)
+        Clientbound::decode(142, &w.data)
     };
     for style in ["bowtie", ":bowtie"] {
         let Clientbound::TrackedWaypoint(packet) = decode(style).unwrap() else {
@@ -1187,18 +1189,18 @@ fn post_effects_round_trips() {
 
 /// `ClientboundPlayerCombatEnterPacket` is a unit codec and
 /// `ClientboundPlayerCombatEndPacket` writes one VarInt duration: the wire
-/// bytes are the packet id (68, 67) and, for the end, the VarInt 301
+/// bytes are the packet id (69, 68) and, for the end, the VarInt 301
 /// (`0xAD 0x02`).
 #[test]
 fn player_combat_enter_and_end_round_trip() {
     let enter = Clientbound::PlayerCombatEnter(Empty);
-    assert_eq!(enter.encode(), [68]);
+    assert_eq!(enter.encode(), [69]);
     assert_eq!(
         Clientbound::decode(crate::ids::play::clientbound::PLAYER_COMBAT_ENTER, &[]).unwrap(),
         enter
     );
     let end = Clientbound::PlayerCombatEnd(PlayerCombatEnd { duration: 301 });
-    assert_eq!(end.encode(), [67, 0xAD, 0x02]);
+    assert_eq!(end.encode(), [68, 0xAD, 0x02]);
     assert_eq!(
         Clientbound::decode(
             crate::ids::play::clientbound::PLAYER_COMBAT_END,
@@ -1317,16 +1319,16 @@ fn update_attributes_encode_like_vanilla() {
         }],
     });
     let body = p.encode();
-    // The packet id (134) is a two-byte VarInt.
-    let mut expected = vec![134, 1, 5, 1, 1];
+    // The packet id (135) is a two-byte VarInt.
+    let mut expected = vec![135, 1, 5, 1, 1];
     expected.extend(0.0f64.to_be_bytes());
     expected.extend([1, 22]);
     expected.extend(b"minecraft:armor.helmet");
     expected.extend(3.0f64.to_be_bytes());
     expected.push(0);
     assert_eq!(body, expected);
-    assert_eq!(crate::ids::play::clientbound::UPDATE_ATTRIBUTES, 134);
-    assert_eq!(Clientbound::decode(134, &body[2..]).unwrap(), p);
+    assert_eq!(crate::ids::play::clientbound::UPDATE_ATTRIBUTES, 135);
+    assert_eq!(Clientbound::decode(135, &body[2..]).unwrap(), p);
 }
 
 #[test]
@@ -1410,9 +1412,9 @@ fn boss_event_round_trips() {
         },
     });
     let body = add.encode();
-    // Packet id 9, then the uuid, operation 0, and the property byte
+    // Packet id 10, then the uuid, operation 0, and the property byte
     // (darken 1, fog 4).
-    assert_eq!(body[0], 9);
+    assert_eq!(body[0], 10);
     assert_eq!(*body.last().unwrap(), 5);
     round_trip(add, Clientbound::encode, Clientbound::decode);
     round_trip(

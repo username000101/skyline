@@ -19,6 +19,11 @@ pub enum Remap {
         up: &'static [(u16, u16, u16)],
         down: &'static [(u16, u16, u16)],
     },
+    /// `first` (old <-> 26.3, `None` when identical) composed with `second` (26.3 <-> pinned).
+    Chain {
+        first: Option<(&'static [(u16, u16, u16)], &'static [(u16, u16, u16)])>,
+        second: (&'static [(u16, u16, u16)], &'static [(u16, u16, u16)]),
+    },
 }
 
 fn lookup(runs: &[(u16, u16, u16)], id: i32) -> Option<i32> {
@@ -31,11 +36,37 @@ fn lookup(runs: &[(u16, u16, u16)], id: i32) -> Option<i32> {
 }
 
 impl Remap {
+    /// Composes `self` (old <-> 26.3) with `second` (26.3 <-> pinned).
+    pub const fn chain(self, second: Self) -> Self {
+        let Self::Runs {
+            up: second_up,
+            down: second_down,
+        } = second
+        else {
+            return self;
+        };
+        let first = match self {
+            Self::Same => None,
+            Self::Runs { up, down } => Some((up, down)),
+            Self::Chain { .. } => panic!("cannot chain a chained Remap"),
+        };
+        Self::Chain {
+            first,
+            second: (second_up, second_down),
+        }
+    }
     /// The pinned id of the older version's `id`; `None` when the pinned version has no such entry.
     pub fn up(self, id: i32) -> Option<i32> {
         match self {
             Self::Same => Some(id),
             Self::Runs { up, .. } => lookup(up, id),
+            Self::Chain { first, second } => {
+                let mid = match first {
+                    None => id,
+                    Some((up, _)) => lookup(up, id)?,
+                };
+                lookup(second.0, mid)
+            }
         }
     }
     /// The older version's id of the pinned `id`; `None` when the older version has no such entry.
@@ -43,6 +74,13 @@ impl Remap {
         match self {
             Self::Same => Some(id),
             Self::Runs { down, .. } => lookup(down, id),
+            Self::Chain { first, second } => {
+                let mid = lookup(second.1, id)?;
+                match first {
+                    None => Some(mid),
+                    Some((_, down)) => lookup(down, mid),
+                }
+            }
         }
     }
 }
@@ -113,9 +151,17 @@ impl Substitutes {
 
 /// The older version's id of the pinned `id`, or of the entry standing in for it there (`substitutes`).
 pub fn down_or_substitute(remap: Remap, substitutes: &[(u16, u16, u16)], id: i32) -> Option<i32> {
-    remap
-        .down(id)
-        .or_else(|| remap.down(lookup(substitutes, id)?))
+    remap.down(id).or_else(|| match remap {
+        Remap::Chain { first, second } => {
+            let mid = lookup(second.1, id)?;
+            let sub_mid = lookup(substitutes, mid)?;
+            match first {
+                None => Some(sub_mid),
+                Some((_, down)) => lookup(down, sub_mid),
+            }
+        }
+        _ => remap.down(lookup(substitutes, id)?),
+    })
 }
 
 /// Layout differences inside structures the pinned readers decode while ids are renumbered up.
@@ -542,9 +588,9 @@ mod tests {
     fn the_26_2_tables_match_the_reports() {
         // Read off both versions' registries and blocks reports by hand.
         let ids = crate::adapter::ServerVersion::V26_2.ids().unwrap();
-        assert_eq!(ids.item.up(926), Some(1012)); // diamond
+        assert_eq!(ids.item.up(926), Some(1035)); // diamond
         assert_eq!(ids.item.up(1), Some(1)); // stone
-        assert_eq!(ids.block_state.up(13330), Some(15177)); // oak_slab type=top waterlogged=true
+        assert_eq!(ids.block_state.up(13330), Some(16002)); // oak_slab type=top waterlogged=true
         assert_eq!(ids.block_state.up(3987), Some(5543)); // chest, first state
         assert_eq!(ids.block_state.up(8), Some(8)); // grass_block
         assert_eq!(ids.state_bits(), (15, 16));
@@ -572,7 +618,7 @@ mod tests {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
-        assert_eq!((stack.item, stack.count), (1238, 1));
+        assert_eq!((stack.item, stack.count), (1262, 1));
         assert_eq!(
             stack.added,
             [
@@ -635,7 +681,7 @@ mod tests {
         sent.extend(b"minecraft:is_fire");
         sent.extend([62, 1, 3]);
         let stack = read(&sent);
-        assert_eq!(stack.item, 392);
+        assert_eq!(stack.item, 404);
         let mut resistant = vec![0, 17];
         resistant.extend(b"minecraft:is_fire");
         assert_eq!(
@@ -644,7 +690,7 @@ mod tests {
                 // Only the left side holds an item: one sherd by its pinned id, no components.
                 (
                     component::POT_DECORATIONS,
-                    Component::Raw(vec![0, 1, 0xbe, 0x0c, 1, 0, 0, 0, 0]),
+                    Component::Raw(vec![0, 1, 0xda, 0x0c, 1, 0, 0, 0, 0]),
                 ),
                 (component::DAMAGE_RESISTANT, Component::Raw(resistant)),
                 (component::JUKEBOX_PLAYABLE, Component::Raw(vec![3])),
@@ -720,18 +766,18 @@ mod tests {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
-        assert_eq!(stack.item, 656);
+        assert_eq!(stack.item, 678);
         // Templates, the item first: the diamonds without the color, then no item.
         assert_eq!(
             stack.added,
             [
                 (
                     component::CONTAINER,
-                    Component::Raw(vec![2, 1, 0xf4, 0x07, 2, 0, 0, 0]),
+                    Component::Raw(vec![2, 1, 0x8b, 0x08, 2, 0, 0, 0]),
                 ),
                 (
                     component::USE_REMAINDER,
-                    Component::Raw(vec![0xee, 0x07, 1, 0, 0])
+                    Component::Raw(vec![0x85, 0x08, 1, 0, 0])
                 ),
             ]
         );
@@ -748,11 +794,11 @@ mod tests {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
-        assert_eq!((stack.item, stack.count), (1012, 3));
+        assert_eq!((stack.item, stack.count), (1035, 3));
         let mut w = Writer::new();
         {
             let _down = renumbering(ids, Way::Down);
-            Slot::write(&Some(Stack::new(1012, 3)), &mut w);
+            Slot::write(&Some(Stack::new(1035, 3)), &mut w);
         }
         assert_eq!(w.data, sent);
     }
@@ -811,11 +857,13 @@ mod tests {
         }
         let mut equippable = Writer::new();
         equippable.varint(3);
-        equippable.varint(71);
+        equippable.bool(true);
+        equippable.varint(51);
         for b in [false, false, false, true, true, true, false, false] {
             equippable.bool(b);
         }
-        equippable.varint(1448);
+        equippable.bool(true);
+        equippable.varint(1000);
         assert_eq!(
             stack.added,
             [

@@ -275,7 +275,7 @@ impl ChunkCodec {
         {
             return Err(invalid("native rest NBT disagrees with the chunk position"));
         }
-        let status = rest.tag.get("Status");
+        let status = save::saved_status(&rest.tag);
         if strict && status.is_some_and(|tag| !matches!(tag, Tag::String(_))) {
             return Err(invalid("native rest NBT Status must be a string"));
         }

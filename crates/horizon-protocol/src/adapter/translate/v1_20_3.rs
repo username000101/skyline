@@ -19,7 +19,7 @@ pub(super) fn clientbound(
             packet_ids::login::clientbound::LOGIN_FINISHED => {
                 crate::packets::login::GameProfile::read(&mut r)?;
             }
-            packet_ids::login::clientbound::HELLO => {
+            packet_ids::login::clientbound::KEY => {
                 r.string(20)?;
                 r.byte_array(r.remaining())?;
                 r.byte_array(r.remaining())?;
@@ -30,7 +30,7 @@ pub(super) fn clientbound(
         let mut w = Writer::new();
         w.bytes(payload);
         // Encryption requests always authenticated; profile success had no strict-error switch.
-        w.bool(id == packet_ids::login::clientbound::HELLO);
+        w.bool(id == packet_ids::login::clientbound::KEY);
         return Ok(Some(w.data));
     }
     if state != State::Play {
@@ -878,7 +878,7 @@ mod tests {
         // All sixteen names/IDs come from the vanilla 26.3 item report. The old
         // white-carpet ID is424 in1.20.2 and445 in1.20.3, not a shared offset.
         for version in [ServerVersion::V1_20_2, ServerVersion::V1_20_3] {
-            for kind in [79, 138] {
+            for kind in [81, 140] {
                 let session = Session::new(version);
                 session.kinds.lock().unwrap().insert(42, kind);
                 for color in -1..=16 {
@@ -896,8 +896,8 @@ mod tests {
                     };
                     let expected = match color {
                         -1 => None,
-                        0..=15 => Some(580 + color),
-                        _ => Some(580),
+                        0..=15 => Some(597 + color),
+                        _ => Some(597),
                     };
                     assert_eq!(packet.id, 42);
                     assert_eq!(
@@ -928,7 +928,7 @@ mod tests {
             ),
             (
                 State::Login,
-                login::HELLO,
+                login::KEY,
                 "00020102020304",
                 "0002010202030401",
             ),
@@ -1087,7 +1087,7 @@ mod tests {
                 ],
             ),
             (
-                79,
+                81,
                 vec![
                     ("2a14010e150102ff", "2a140102ff"),
                     ("2a1401ffffffff0fff", "2aff"),
@@ -1105,7 +1105,7 @@ mod tests {
                 assert_eq!(old, expected);
             }
         }
-        for item in [Some(594), None] {
+        for item in [Some(611), None] {
             // pinned minecraft:red_carpet, then unequipped
             let (id, body) = session.next_incoming().unwrap();
             let play::Clientbound::SetEquipment(p) = play::Clientbound::decode(id, &body).unwrap()
@@ -1121,7 +1121,7 @@ mod tests {
             );
         }
         // ItemFrame and BlockDisplay are not LivingEntity: their integer entry must stay an integer.
-        for kind in [74, 15] {
+        for kind in [76, 15] {
             session.kinds.lock().unwrap().insert(42, kind);
             let mut data = play::SetEntityData {
                 id: 42,
@@ -1132,7 +1132,7 @@ mod tests {
             assert_eq!(data, expected);
         }
         session.legacy_metadata.lock().unwrap().forget(42);
-        session.kinds.lock().unwrap().insert(42, 159);
+        session.kinds.lock().unwrap().insert(42, 161);
         let mut data = metadata(ServerVersion::V1_20_3, "2a0b0800ff");
         entity_data(&session, &mut data);
         assert!(
@@ -1162,19 +1162,19 @@ mod tests {
                 offer.result.item,
                 offer.result.count
             ),
-            (1013, 5, 1012, 1)
+            (1036, 5, 1035, 1)
         );
         assert!(offer.cost_b.is_none());
         assert_eq!(
             (offer.uses, offer.max_uses, offer.xp, offer.price_multiplier),
             (0, 8, 2, 0.05)
         );
-        for (kind, slot) in [(67, 6), (159, 4)] {
+        for (kind, slot) in [(68, 6), (161, 4)] {
             session.kinds.lock().unwrap().insert(42, kind);
             let body = equipment(&session, &bytes("2a0401df080100")).unwrap();
             let p = play::SetEquipment::read(&mut Reader::new(&body)).unwrap();
             assert_eq!(p.slots[0].0, slot);
-            assert_eq!(p.slots[0].1.as_ref().unwrap().item, 1409);
+            assert_eq!(p.slots[0].1.as_ref().unwrap().item, 1434);
         }
     }
 

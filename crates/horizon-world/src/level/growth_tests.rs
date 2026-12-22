@@ -1422,3 +1422,76 @@ fn place_inline_feature_reads_live_level_dimension_and_seed() {
         assert!(seen.lock().unwrap().is_empty(), "no extra records");
     });
 }
+
+// Pinned server 26.4.1 Feature.place, LegacyRandom seed 1234. Stone
+// through y=63 and, for the two cave features, from y=84 upward.
+// Compare the position-weighted block identifiers after placement and
+// the next draw, so a correct block count alone cannot pass.
+fn check_ice_feature(feature: &str, expected_count: usize, expected_hash: i64, expected_next: i32) {
+    use horizon_core::random::RandomSource;
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 1234);
+    let cave = feature != "minecraft:ice_crevasse";
+    let stone = w.id("stone", &[]);
+    for x in -18..=18 {
+        for z in -18..=18 {
+            for y in 40..=100 {
+                if y <= 63 || (cave && y >= 84) {
+                    w.put(BlockPos::new(x, y, z), stone);
+                }
+            }
+        }
+    }
+    let origin = BlockPos::new(0, if cave { 74 } else { 63 }, 0);
+    let (placed, _) = f
+        .behaviours
+        .place_feature(&mut w.level, &mut w.ticks, feature, origin)
+        .expect("feature loaded");
+    assert!(placed);
+    let mut count = 0;
+    let mut hash = 0i64;
+    for (&pos, &state) in &w.level.blocks {
+        if state == stone {
+            continue;
+        }
+        count += 1;
+        let name = w.name(pos);
+        let id = name.strip_prefix("minecraft:").unwrap();
+        let key = id
+            .bytes()
+            .fold(0i32, |h, b| h.wrapping_mul(31).wrapping_add(i32::from(b)));
+        let coord = ((i64::from(pos.x) + 32) * 128 + i64::from(pos.y)) * 64 + i64::from(pos.z) + 32;
+        hash = hash.wrapping_add((coord * coord).wrapping_mul(i64::from(key)));
+    }
+    assert_eq!(
+        (count, hash, w.level.random.next_int()),
+        (expected_count, expected_hash, expected_next),
+        "{feature}"
+    );
+}
+
+#[test]
+fn ice_crevasse_shape_and_random_stream_match_java() {
+    check_ice_feature(
+        "minecraft:ice_crevasse",
+        356,
+        -1665765038502485093,
+        673507758,
+    );
+}
+
+#[test]
+fn large_speleothems_use_the_configured_material() {
+    check_ice_feature(
+        "minecraft:large_dripstone",
+        497,
+        -7664693066340605200,
+        -862405821,
+    );
+    check_ice_feature(
+        "minecraft:large_icicle",
+        497,
+        5887752280380856864,
+        -862405821,
+    );
+}

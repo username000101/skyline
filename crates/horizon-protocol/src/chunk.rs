@@ -19,11 +19,13 @@ pub enum Strategy {
     Blocks,
     /// Strategy.createForBiomes.
     Biomes,
+    /// 26.4.1 sends resolved biomes at block resolution.
+    BlockBiomes,
 }
 impl Strategy {
     fn entries(self) -> usize {
         match self {
-            Self::Blocks => BLOCKS,
+            Self::Blocks | Self::BlockBiomes => BLOCKS,
             Self::Biomes => BIOMES,
         }
     }
@@ -33,7 +35,7 @@ impl Strategy {
             (_, 0) => (true, 0),
             (Self::Blocks, 1..=4) => (true, 4),
             (Self::Blocks, 5..=8) => (true, bits),
-            (Self::Biomes, 1..=3) => (true, bits),
+            (Self::Biomes, 1..=3) | (Self::BlockBiomes, 1..=8) => (true, bits),
             _ => (false, global_bits.max(bits)),
         }
     }
@@ -347,6 +349,28 @@ impl ChunkData {
             .map(|_| Section::read(&mut r, block_bits, biome_bits))
             .collect()
     }
+    pub fn sections_779(
+        &self,
+        count: usize,
+        block_bits: u8,
+        biome_bits: u8,
+    ) -> Result<Vec<Section>> {
+        let mut r = Reader::new(&self.buffer);
+        let sections = (0..count)
+            .map(|_| {
+                Ok(Section {
+                    non_empty: r.i16()?,
+                    fluids: r.i16()?,
+                    states: Paletted::read(&mut r, Strategy::Blocks, block_bits)?,
+                    biomes: Paletted::read(&mut r, Strategy::BlockBiomes, biome_bits)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if r.remaining() != 0 {
+            return Err(Error::new("trailing bytes in chunk sections"));
+        }
+        Ok(sections)
+    }
     pub fn from_sections(sections: &[Section]) -> Vec<u8> {
         let mut w = Writer::new();
         for s in sections {
@@ -436,6 +460,7 @@ impl crate::retained::OwnedHeap for Strategy {
         match self {
             Self::Blocks => 0usize,
             Self::Biomes => 0usize,
+            Self::BlockBiomes => 0usize,
         }
     }
 }

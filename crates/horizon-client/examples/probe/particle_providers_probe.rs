@@ -71,6 +71,14 @@ fn options(case: &Value) -> Option<ParticleOptions> {
         ParticleType::EntityEffect | ParticleType::TintedLeaves | ParticleType::Flash => {
             ParticleOptions::colored(ty, argb)
         }
+        ParticleType::BubbleColumnUp => ParticleOptions {
+            scale: o["pop_chance"].as_f64().unwrap_or(0.5) as f32,
+            ..ParticleOptions::simple(ty)
+        },
+        ParticleType::CurrentDown => ParticleOptions {
+            scale: o["radius"].as_f64().unwrap_or(0.5) as f32,
+            ..ParticleOptions::simple(ty)
+        },
         ParticleType::DragonBreath => ParticleOptions {
             scale,
             ..ParticleOptions::simple(ty)

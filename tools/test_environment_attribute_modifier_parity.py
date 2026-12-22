@@ -45,6 +45,7 @@ ATTRIBUTES = [
     ('minecraft:visual/cloud_color', ['#ccffffff', '#00000000', [0.2, 0.5, 0.9, 0.5], [0.2, 0.5, 0.9, 1]],
      ['#80112233', '#112233', [0.1, 0.2, 0.3, 0.4], [0.1, 0.2, 0.3], -2147483648],
      COLOR_OPS, COLOR_ARGS),
+    ('minecraft:visual/has_sky_occluder', [True, False], [True, False, 1, 'false'], BOOL_OPS, BOOL_ARGS),
     ('minecraft:gameplay/water_evaporates', [True, False], [True, False, 1, 'false'], BOOL_OPS, BOOL_ARGS),
 ]
 

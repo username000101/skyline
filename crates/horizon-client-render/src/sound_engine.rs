@@ -11,7 +11,7 @@
 //! backend through `stopped`.
 use crate::{
     fast_hash::{FxHashMap, FxHashSet},
-    sound_events::{INTENTIONALLY_EMPTY, Sentinel, Sound, SoundRegistry},
+    sound_events::{Sentinel, Sound, SoundRegistry},
 };
 use horizon_core::random::LegacyRandom;
 use std::{
@@ -1547,11 +1547,6 @@ impl SoundEngine {
         let Some(instance) = self.instances.get_mut(&id) else {
             return;
         };
-        if instance.identifier == INTENTIONALLY_EMPTY {
-            instance.sound = Some(Sound::intentionally_empty());
-            instance.event = Some(None);
-            return;
-        }
         // A caller that chose the exact sound (the Music page) resolved it
         // itself, with `sound_except`.
         if instance.chosen && instance.sound.is_some() {

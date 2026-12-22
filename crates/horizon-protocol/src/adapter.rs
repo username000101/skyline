@@ -10,6 +10,7 @@ pub mod client_session;
 pub mod ids;
 pub mod layout_26_2;
 mod legacy;
+mod legacy_commands;
 #[doc(hidden)]
 pub mod pinned_ids;
 pub mod session;
@@ -42,6 +43,8 @@ pub mod v26_1_2;
 mod v26_1_2_ids;
 pub mod v26_2;
 mod v26_2_ids;
+#[allow(dead_code)]
+mod v26_3_ids;
 
 pub use client_session::ClientSession;
 pub use session::Session;
@@ -187,15 +190,33 @@ impl ServerVersion {
             count_first_templates: true,
             ..BEFORE_26_3
         };
-        static V26_2: ids::Ids = ids::Ids {
+        const fn bridge_26_3(ids: ids::Ids) -> ids::Ids {
+            let b = v26_3_ids::IDS;
+            ids::Ids {
+                states: (ids.states.0, b.states.1),
+                block_state: ids.block_state.chain(b.block_state),
+                item: ids.item.chain(b.item),
+                entity_type: ids.entity_type.chain(b.entity_type),
+                particle_type: ids.particle_type.chain(b.particle_type),
+                sound_event: ids.sound_event.chain(b.sound_event),
+                data_component_type: ids.data_component_type.chain(b.data_component_type),
+                // `command_argument_type` stays relative to 26.3 for `legacy_commands`.
+                block: ids.block.chain(b.block),
+                menu: ids.menu.chain(b.menu),
+                mob_effect: ids.mob_effect.chain(b.mob_effect),
+                fluid: ids.fluid.chain(b.fluid),
+                ..ids
+            }
+        }
+        static V26_2: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 trim_copper_darker: true,
                 block_components_renumbered: true,
                 ..BEFORE_26_3
             },
             ..v26_2_ids::IDS
-        };
-        static V26_1: ids::Ids = ids::Ids {
+        });
+        static V26_1: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 attribute_ids_renumbered: true,
                 trim_copper_darker: true,
@@ -203,8 +224,8 @@ impl ServerVersion {
                 ..BEFORE_26_3
             },
             ..v26_1_2_ids::IDS
-        };
-        static V1_21_11: ids::Ids = ids::Ids {
+        });
+        static V1_21_11: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 trim_copper_darker: true,
                 block_components_renumbered: true,
@@ -229,8 +250,8 @@ impl ServerVersion {
                 ],
             },
             ..v1_21_11_ids::IDS
-        };
-        static V1_21_10: ids::Ids = ids::Ids {
+        });
+        static V1_21_10: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 trim_copper_darker: true,
                 block_components_renumbered: true,
@@ -255,8 +276,8 @@ impl ServerVersion {
                 ],
             },
             ..v1_21_10_ids::IDS
-        };
-        static V1_21_8: ids::Ids = ids::Ids {
+        });
+        static V1_21_8: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 shoulder_parrots_as_nbt: true,
                 count_first_templates: true,
@@ -289,23 +310,23 @@ impl ServerVersion {
                 ],
             },
             ..v1_21_8_ids::IDS
-        };
-        static V1_21_6: ids::Ids = ids::Ids {
+        });
+        static V1_21_6: ids::Ids = bridge_26_3(ids::Ids {
             // The same layouts and metadata serializers, with the item/sound numbering before
             // 1.21.7 added the lava chicken disc. Other registries are shared by generated tables.
             quirks: V1_21_8.quirks,
             entity_data_serializer: V1_21_8.entity_data_serializer,
             ..v1_21_6_ids::IDS
-        };
-        static V1_21_5: ids::Ids = ids::Ids {
+        });
+        static V1_21_5: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 components_before_1_21_6: true,
                 ..V1_21_8.quirks
             },
             entity_data_serializer: V1_21_8.entity_data_serializer,
             ..v1_21_5_ids::IDS
-        };
-        static V1_21_4: ids::Ids = ids::Ids {
+        });
+        static V1_21_4: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 wolf_variant_holder: true,
                 components_before_1_21_5: true,
@@ -336,8 +357,8 @@ impl ServerVersion {
                 ],
             },
             ..v1_21_4_ids::IDS
-        };
-        static V1_21_3: ids::Ids = ids::Ids {
+        });
+        static V1_21_3: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 integer_custom_model_data: true,
                 trail_without_duration: true,
@@ -345,16 +366,16 @@ impl ServerVersion {
             },
             entity_data_serializer: V1_21_4.entity_data_serializer,
             ..v1_21_3_ids::IDS
-        };
-        static V1_21_1: ids::Ids = ids::Ids {
+        });
+        static V1_21_1: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 components_before_1_21_2: true,
                 ..V1_21_3.quirks
             },
             entity_data_serializer: V1_21_3.entity_data_serializer,
             ..v1_21_1_ids::IDS
-        };
-        static V1_20_6: ids::Ids = ids::Ids {
+        });
+        static V1_20_6: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 components_before_1_21: true,
                 wolf_variant_holder: false,
@@ -362,8 +383,8 @@ impl ServerVersion {
             },
             entity_data_serializer: V1_21_1.entity_data_serializer,
             ..v1_20_6_ids::IDS
-        };
-        static V1_20_3: ids::Ids = ids::Ids {
+        });
+        static V1_20_3: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 legacy_item_nbt: true,
                 legacy_item_data_version: 3698,
@@ -389,8 +410,8 @@ impl ServerVersion {
                 ],
             },
             ..v1_20_3_ids::IDS
-        };
-        static V1_20_2: ids::Ids = ids::Ids {
+        });
+        static V1_20_2: ids::Ids = bridge_26_3(ids::Ids {
             quirks: ids::Quirks {
                 legacy_item_data_version: 3578,
                 components_as_json: true,
@@ -399,7 +420,7 @@ impl ServerVersion {
             },
             entity_data_serializer: V1_20_3.entity_data_serializer,
             ..v1_20_2_ids::IDS
-        };
+        });
         match self {
             Self::Current => None,
             Self::V26_2 => Some(&V26_2),

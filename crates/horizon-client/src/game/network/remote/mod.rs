@@ -1411,6 +1411,9 @@ impl Game<'_> {
     fn remote_motion(&mut self, id: i32, velocity: [f64; 3]) {
         self.remote_motion_body(id, velocity)
     }
+    fn remote_add_motion(&mut self, id: i32, impulse: [f64; 3]) {
+        self.remote_add_motion_body(id, impulse)
+    }
     fn apply_remote_health(&mut self) {
         self.apply_remote_health_body()
     }

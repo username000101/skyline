@@ -53,28 +53,27 @@ pub fn main() {
                 subtitle.as_deref().unwrap_or("-")
             )),
         }
-        let v = i.get_volume();
-        let p = i.get_pitch();
         let sound = i.sound.clone().expect("resolved");
-        let (namespace, path) = sound.path();
-        let sentinel = match sound.sentinel {
-            Sentinel::None => "-",
-            Sentinel::Empty => "empty",
-            Sentinel::IntentionallyEmpty => "intentionally_empty",
-        };
-        s.push_str(&format!(
-            " sound={} path={namespace}:{path} sentinel={sentinel} weight={} type={} stream={} preload={} attenuation={} volume={} pitch={} range={} next={}",
-            sound.location,
-            sound.weight,
-            if sound.event { "SOUND_EVENT" } else { "FILE" },
-            sound.stream,
-            sound.preload,
-            sound.attenuation_distance,
-            bits(v),
-            bits(p),
-            bits(sound.attenuation_distance(v)),
-            i.random.next_long()
-        ));
+        if sound.sentinel != Sentinel::None {
+            s.push_str(&format!(" sound=none next={}", i.random.next_long()));
+        } else {
+            let v = i.get_volume();
+            let p = i.get_pitch();
+            let (namespace, path) = sound.path();
+            s.push_str(&format!(
+                " sound={} path={namespace}:{path} sentinel=- weight={} type={} stream={} preload={} attenuation={} volume={} pitch={} range={} next={}",
+                sound.location,
+                sound.weight,
+                if sound.event { "SOUND_EVENT" } else { "FILE" },
+                sound.stream,
+                sound.preload,
+                sound.attenuation_distance,
+                bits(v),
+                bits(p),
+                bits(sound.attenuation_distance(v)),
+                i.random.next_long()
+            ));
+        }
         writeln!(out, "{s}").expect("write");
         engine.release(id);
     }

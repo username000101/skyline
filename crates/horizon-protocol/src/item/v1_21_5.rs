@@ -7,8 +7,9 @@ pub(super) fn read(kind: i32, r: &mut Reader) -> Result<Option<Vec<u8>>> {
     if matches!(kind, component::CONSUMABLE | component::DEATH_PROTECTION)
         && matches!(ids::active(), Some((_, ids::Way::Up)))
     {
-        // An older client writes the sounds and mob effects of its own registries and a teleport_randomly
-        // effect without the directional_particles flag that 26.3 added.
+        // An older client writes the sounds and mob effects of its own registries, a required
+        // consumable sound (optional in 26.4.1), and a teleport_randomly effect without the
+        // directional_particles flag that 26.3 added.
         return consume_rewrite(kind, r, true).map(Some);
     }
     if matches!(
@@ -27,6 +28,8 @@ pub(super) fn read(kind: i32, r: &mut Reader) -> Result<Option<Vec<u8>>> {
     }
     if ids::quirks().components_before_1_21_6 {
         rewrite(kind, r, true)
+    } else if kind == component::EQUIPPABLE && matches!(ids::active(), Some((_, ids::Way::Up))) {
+        equippable_sounds(r, true).map(Some)
     } else if kind == component::ATTRIBUTE_MODIFIERS && renumbers_attributes(ids::quirks()) {
         attribute_ids(r, true).map(Some)
     } else {
@@ -82,6 +85,8 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
     }
     if matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.components_before_1_21_6) {
         rewrite(kind, &mut Reader::new(bytes), false).ok().flatten()
+    } else if kind == component::EQUIPPABLE && matches!(ids::active(), Some((_, ids::Way::Down))) {
+        equippable_sounds(&mut Reader::new(bytes), false).ok()
     } else if kind == component::ATTRIBUTE_MODIFIERS
         && matches!(ids::active(), Some((ids, ids::Way::Down)) if renumbers_attributes(ids.quirks))
     {
@@ -426,7 +431,17 @@ fn consume_rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Vec<u8>> {
     if kind == component::CONSUMABLE {
         w.f32(r.f32()?);
         w.varint(r.varint()?);
-        consume_sound(r, &mut w, true)?;
+        if up {
+            w.bool(true);
+            consume_sound(r, &mut w, true)?;
+        } else if r.bool()? {
+            consume_sound(r, &mut w, true)?;
+        } else {
+            let eat = ids::active()
+                .and_then(|(ids, _)| ids.sound_event.down(500))
+                .unwrap_or(0);
+            w.varint(eat + 1);
+        }
         w.bool(r.bool()?);
     }
     let n = r.count(r.remaining())?;
@@ -650,7 +665,17 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
         }
         component::EQUIPPABLE => {
             w.varint(r.varint()?);
-            sound(r, &mut w)?;
+            if up {
+                w.bool(true);
+                sound(r, &mut w)?;
+            } else if r.bool()? {
+                sound(r, &mut w)?;
+            } else {
+                let equip = ids::active()
+                    .and_then(|(ids, _)| ids.sound_event.down(50))
+                    .unwrap_or(0);
+                w.varint(equip + 1);
+            }
             for _ in 0..2 {
                 let present = r.bool()?;
                 w.bool(present);
@@ -698,15 +723,69 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
             }
             if up {
                 w.bool(false); // Equippable's default canBeSheared.
-                w.varint(1448); // Pinned item.shears.snip (1447) as a sound holder.
+                w.bool(true);
+                w.varint(1000); // Pinned item.shears.snip (999) as a sound holder.
             } else {
                 r.bool()?;
-                skip_sound(r)?;
+                if r.bool()? {
+                    skip_sound(r)?;
+                }
             }
         }
         _ => return Ok(None),
     }
     Ok(Some(w.data))
+}
+
+/// Converts `Equippable` between pre-26.4.1 (required equip/shearing sounds) and 26.4.1 (optional).
+fn equippable_sounds(r: &mut Reader, up: bool) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    w.varint(r.varint()?);
+    let copy_sound = |r: &mut Reader, w: &mut Writer, default_pinned: i32| -> Result<()> {
+        if up {
+            w.bool(true);
+            sound(r, w)
+        } else if r.bool()? {
+            sound(r, w)
+        } else {
+            let id = ids::active()
+                .and_then(|(ids, _)| ids.sound_event.down(default_pinned))
+                .unwrap_or(0);
+            w.varint(id + 1);
+            Ok(())
+        }
+    };
+    copy_sound(r, &mut w, 50)?;
+    for _ in 0..2 {
+        let present = r.bool()?;
+        w.bool(present);
+        if present {
+            w.string(&r.string(32767)?);
+        }
+    }
+    let allowed = r.bool()?;
+    w.bool(allowed);
+    if allowed {
+        let n = r.varint()?;
+        w.varint(n);
+        if n == 0 {
+            w.string(&r.string(32767)?);
+        } else {
+            let count = usize::try_from(n.wrapping_sub(1))
+                .map_err(|_| Error::new("negative holder set size"))?;
+            if count > r.remaining() {
+                return Err(Error::new("holder set past the end"));
+            }
+            for _ in 0..count {
+                w.varint(r.varint()?);
+            }
+        }
+    }
+    for _ in 0..5 {
+        w.bool(r.bool()?);
+    }
+    copy_sound(r, &mut w, 999)?;
+    Ok(w.data)
 }
 
 /// A sound holder that isn't written on: read past, whatever the other side has.
@@ -1090,10 +1169,10 @@ mod tests {
             ids::{self, Way},
         };
         let _down = ids::renumbering(ServerVersion::V26_2.ids().unwrap(), Way::Down);
-        // Holder [zombie 154 pinned] + visibility 0.5 -> [151] for the 26.2 client.
+        // Holder [zombie 156 pinned] + visibility 0.5 -> [151] for the 26.2 client.
         let mut stored = Writer::new();
         stored.varint(2);
-        stored.varint(154);
+        stored.varint(156);
         stored.f32(0.5);
         let down =
             typed_entity_down(component::MOB_VISIBILITY, &mut Reader::new(&stored.data)).unwrap();
@@ -1157,37 +1236,37 @@ mod tests {
             (
                 "attributes",
                 "01f80601000d02020b6d696e6563726166743a783ff80000000000000001150b6d696e6563726166743a793fd00000000000000200",
-                "01a40801001002030b6d696e6563726166743a783ff80000000000000001001a0b6d696e6563726166743a793fd0000000000000020000",
+                "01bb0801001002030b6d696e6563726166743a783ff80000000000000001001a0b6d696e6563726166743a793fd0000000000000020000",
             ),
             (
                 "equip_bare",
                 "01f80601001c034700000001010100",
-                "01a40801002003470000000101010000a80b",
+                "01bb08010020030133000000010101000001e807",
             ),
             (
                 "equip_list",
                 "01f80601001c0448010e6d696e6563726166743a676f6c64011a6d696e6563726166743a6d6973632f70756d706b696e626c757201035e900100000001",
-                "01a4080100200448010e6d696e6563726166743a676f6c64011a6d696e6563726166743a6d6973632f70756d706b696e626c75720103659a010000000100a80b",
+                "01bb08010020040134010e6d696e6563726166743a676f6c64011a6d696e6563726166743a6d6973632f70756d706b696e626c75720103679c01000000010001e807",
             ),
             (
                 "equip_direct",
                 "01f80601001c04000e6d696e6563726166743a74657374014080000000000001010100",
-                "01a40801002004000e6d696e6563726166743a7465737401408000000000000101010000a80b",
+                "01bb080100200401000e6d696e6563726166743a746573740140800000000000010101000001e807",
             ),
             (
                 "combined",
                 "01f80603000d01000b6d696e6563726166743a7a4008000000000000000003111c034700000001010100",
-                "01a40803001001010b6d696e6563726166743a7a400800000000000000000003112003470000000101010000a80b",
+                "01bb0803001001010b6d696e6563726166743a7a4008000000000000000000031120030133000000010101000001e807",
             ),
             (
                 "profile",
                 "01f80601003d010b486f72697a6f6e576972650000",
-                "01a40801004800010b486f72697a6f6e57697265000000000000",
+                "01bb0801004900010b486f72697a6f6e57697265000000000000",
             ),
             (
                 "container",
                 "01f80601004206030100000000000002fa020000",
-                "01a40801004d0601010300000000000001d903020000",
+                "01bb0801004e0601010300000000000001e903020000",
             ),
         ] {
             let old = bytes(old);

@@ -248,8 +248,8 @@ mod tests {
         Offers::write(&offers, &mut w);
         let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
         let read = Offers::read(&mut Reader::new(&w.data)).unwrap();
-        assert_eq!(read[0].cost_a.item, 1013);
-        assert_eq!(read[0].cost_b.as_ref().unwrap().item, 1013);
-        assert_eq!(read[0].result.item, 1013);
+        assert_eq!(read[0].cost_a.item, 1036);
+        assert_eq!(read[0].cost_b.as_ref().unwrap().item, 1036);
+        assert_eq!(read[0].result.item, 1036);
     }
 }

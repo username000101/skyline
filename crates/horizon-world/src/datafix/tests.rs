@@ -7,7 +7,7 @@ fn snbt(s: &str) -> Tag {
 
 #[test]
 fn current_data_is_left_alone() {
-    let mut tag = snbt("{DataVersion: 5023, Status: \"minecraft:full\"}");
+    let mut tag = snbt("{DataVersion: 5141, Status: \"minecraft:full\"}");
     let before = tag.clone();
     update_chunk(&mut tag, "minecraft:overworld", Some("minecraft:noise"));
     assert_eq!(tag, before);
@@ -551,5 +551,89 @@ fn uuid_strings_follow_java_from_string_on_both_datafix_paths() {
     check(
         &format!("{}1-1-1-1-1", "\u{0660}".repeat(20)),
         Some((0x0000_0001_0001_0001, 0x0001_0000_0000_0001)),
+    );
+}
+
+#[test]
+fn upgrade_26_3_to_26_4_1_chunks_fluids_and_component_sounds() {
+    let mut full = snbt(
+        "{DataVersion: 5016, Status: \"minecraft:full\", \
+         Heightmaps: {WORLD_SURFACE: [L; 1L], OCEAN_FLOOR: [L; 2L], MOTION_BLOCKING: [L; 3L], MOTION_BLOCKING_NO_LEAVES: [L; 4L], CUSTOM: [L; 5L]}, \
+         fluid_ticks: [{i: \"minecraft:flowing_water\"}, {i: \"minecraft:flowing_lava\"}], \
+         UpgradeData: {neighbor_fluid_ticks: [{i: \"flowing_water\"}]}, \
+         sections: [{Y: 0b, biomes: {palette: [\"minecraft:plains\"]}}]}",
+    );
+    update_chunk(&mut full, "minecraft:overworld", Some("minecraft:noise"));
+    assert_eq!(full.get("Status"), None);
+    assert_eq!(
+        dynamic::as_str(full.get("status")).as_deref(),
+        Some("minecraft:noise_biomes")
+    );
+    let retrogen = full.get("retrogen").expect("retrogen");
+    assert_eq!(
+        dynamic::as_str(retrogen.get("target_status")).as_deref(),
+        Some("minecraft:full")
+    );
+    assert_eq!(
+        dynamic::stream(retrogen.get("statuses_to_rerun"))
+            .iter()
+            .filter_map(|t| dynamic::as_str(Some(t)))
+            .collect::<Vec<_>>(),
+        vec!["minecraft:biomes"]
+    );
+    let blend = full.get("blending_data").expect("blending_data");
+    assert_eq!(blend.get("min_section"), Some(&Tag::Int(-4)));
+    assert_eq!(blend.get("max_section"), Some(&Tag::Int(20)));
+    let section = &dynamic::stream(full.get("sections"))[0];
+    assert_eq!(section.get("biomes"), None);
+    assert!(section.get("noise_biomes").is_some());
+    assert_eq!(
+        dynamic::stream(full.get("fluid_ticks"))
+            .iter()
+            .filter_map(|t| dynamic::as_str(t.get("i")))
+            .collect::<Vec<_>>(),
+        vec!["minecraft:water", "minecraft:lava"]
+    );
+    assert_eq!(
+        dynamic::stream(
+            full.get("UpgradeData")
+                .and_then(|u| u.get("neighbor_fluid_ticks"))
+        )
+        .iter()
+        .filter_map(|t| dynamic::as_str(t.get("i")))
+        .collect::<Vec<_>>(),
+        vec!["minecraft:water"]
+    );
+    let hm = full.get("Heightmaps").expect("Heightmaps");
+    assert_eq!(hm.get("WORLD_SURFACE"), None);
+    assert_eq!(hm.get("OCEAN_FLOOR"), None);
+    assert_eq!(hm.get("MOTION_BLOCKING"), None);
+    assert_eq!(hm.get("MOTION_BLOCKING_NO_LEAVES"), None);
+    assert!(hm.get("CUSTOM").is_some());
+
+    let mut player = snbt(
+        "{DataVersion: 5016, Inventory: [{Slot: 0b, id: \"minecraft:apple\", count: 1, \
+         components: {\"minecraft:consumable\": {}, \"minecraft:equippable\": {slot: \"head\"}}}]}",
+    );
+    update_player(&mut player);
+    let inv = dynamic::stream(player.get("Inventory"));
+    let comps = inv[0].get("components").expect("components");
+    assert_eq!(
+        dynamic::as_str(
+            comps
+                .get("minecraft:consumable")
+                .and_then(|c| c.get("sound"))
+        )
+        .as_deref(),
+        Some("minecraft:entity.generic.eat")
+    );
+    let eq = comps.get("minecraft:equippable").expect("equippable");
+    assert_eq!(
+        dynamic::as_str(eq.get("equip_sound")).as_deref(),
+        Some("minecraft:item.armor.equip_generic")
+    );
+    assert_eq!(
+        dynamic::as_str(eq.get("shearing_sound")).as_deref(),
+        Some("minecraft:item.shears.snip")
     );
 }

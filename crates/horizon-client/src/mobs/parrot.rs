@@ -3,74 +3,58 @@
 //! and what `Parrot.aiStep` adds: imitating the mobs around it
 //! (`imitateNearbyMobs`, the ambient sound of `getAmbient`) and dancing near
 //! a playing jukebox.
-use super::{Mob, MobEvent, MobWorld, Species, control::MoveKind, nav::NavKind, path::PathType};
+use super::{Mob, MobEvent, MobWorld, control::MoveKind, nav::NavKind, path::PathType};
 use horizon_core::{
     geometry::Vec3,
     random::{LevelRandom, RandomSource},
 };
 
-/// `Parrot.MOB_SOUND_MAP` (the happy ghast's is `SoundEvents.EMPTY`: "").
-const IMITATIONS: [(Species, &str); 41] = [
-    (Species::Blaze, "entity.parrot.imitate.blaze"),
-    (Species::Bogged, "entity.parrot.imitate.bogged"),
-    (Species::Breeze, "entity.parrot.imitate.breeze"),
-    (Species::CamelHusk, "entity.parrot.imitate.camel_husk"),
-    (Species::CaveSpider, "entity.parrot.imitate.spider"),
-    (Species::Creaking, "entity.parrot.imitate.creaking"),
-    (Species::Creeper, "entity.parrot.imitate.creeper"),
-    (Species::Drowned, "entity.parrot.imitate.drowned"),
-    (
-        Species::ElderGuardian,
-        "entity.parrot.imitate.elder_guardian",
-    ),
-    (Species::Endermite, "entity.parrot.imitate.endermite"),
-    (Species::Evoker, "entity.parrot.imitate.evoker"),
-    (Species::Ghast, "entity.parrot.imitate.ghast"),
-    (Species::HappyGhast, ""),
-    (Species::Guardian, "entity.parrot.imitate.guardian"),
-    (Species::Hoglin, "entity.parrot.imitate.hoglin"),
-    (Species::Husk, "entity.parrot.imitate.husk"),
-    (Species::Illusioner, "entity.parrot.imitate.illusioner"),
-    (Species::MagmaCube, "entity.parrot.imitate.magma_cube"),
-    (Species::Parched, "entity.parrot.imitate.parched"),
-    (Species::Phantom, "entity.parrot.imitate.phantom"),
-    (Species::Piglin, "entity.parrot.imitate.piglin"),
-    (Species::PiglinBrute, "entity.parrot.imitate.piglin_brute"),
-    (Species::Pillager, "entity.parrot.imitate.pillager"),
-    (Species::Ravager, "entity.parrot.imitate.ravager"),
-    (Species::Shulker, "entity.parrot.imitate.shulker"),
-    (Species::Silverfish, "entity.parrot.imitate.silverfish"),
-    (Species::Skeleton, "entity.parrot.imitate.skeleton"),
-    (Species::Slime, "entity.parrot.imitate.slime"),
-    (Species::Spider, "entity.parrot.imitate.spider"),
-    (Species::Stray, "entity.parrot.imitate.stray"),
-    (Species::Vex, "entity.parrot.imitate.vex"),
-    (Species::Vindicator, "entity.parrot.imitate.vindicator"),
-    (Species::Warden, "entity.parrot.imitate.warden"),
-    (Species::Witch, "entity.parrot.imitate.witch"),
-    (Species::Wither, "entity.parrot.imitate.wither"),
-    (
-        Species::WitherSkeleton,
-        "entity.parrot.imitate.wither_skeleton",
-    ),
-    (Species::Zoglin, "entity.parrot.imitate.zoglin"),
-    (Species::Zombie, "entity.parrot.imitate.zombie"),
-    (Species::ZombieHorse, "entity.parrot.imitate.zombie_horse"),
-    (
-        Species::ZombieNautilus,
-        "entity.parrot.imitate.zombie_nautilus",
-    ),
-    (
-        Species::ZombieVillager,
-        "entity.parrot.imitate.zombie_villager",
-    ),
+/// Registry paths in Parrot.MOB_SOUND_MAP order. Some imitable entities
+/// (the dragon and frostbite) have no engine Species variant.
+pub(crate) const IMITATIONS: [(&str, &str); 42] = [
+    ("blaze", "entity.parrot.imitate.blaze"),
+    ("bogged", "entity.parrot.imitate.bogged"),
+    ("breeze", "entity.parrot.imitate.breeze"),
+    ("camel_husk", "entity.parrot.imitate.camel_husk"),
+    ("cave_spider", "entity.parrot.imitate.spider"),
+    ("creaking", "entity.parrot.imitate.creaking"),
+    ("creeper", "entity.parrot.imitate.creeper"),
+    ("drowned", "entity.parrot.imitate.drowned"),
+    ("elder_guardian", "entity.parrot.imitate.elder_guardian"),
+    ("ender_dragon", "entity.parrot.imitate.ender_dragon"),
+    ("endermite", "entity.parrot.imitate.endermite"),
+    ("evoker", "entity.parrot.imitate.evoker"),
+    ("frostbite", "entity.parrot.imitate.frostbite"),
+    ("ghast", "entity.parrot.imitate.ghast"),
+    ("guardian", "entity.parrot.imitate.guardian"),
+    ("hoglin", "entity.parrot.imitate.hoglin"),
+    ("husk", "entity.parrot.imitate.husk"),
+    ("illusioner", "entity.parrot.imitate.illusioner"),
+    ("magma_cube", "entity.parrot.imitate.magma_cube"),
+    ("parched", "entity.parrot.imitate.parched"),
+    ("phantom", "entity.parrot.imitate.phantom"),
+    ("piglin", "entity.parrot.imitate.piglin"),
+    ("piglin_brute", "entity.parrot.imitate.piglin_brute"),
+    ("pillager", "entity.parrot.imitate.pillager"),
+    ("ravager", "entity.parrot.imitate.ravager"),
+    ("shulker", "entity.parrot.imitate.shulker"),
+    ("silverfish", "entity.parrot.imitate.silverfish"),
+    ("skeleton", "entity.parrot.imitate.skeleton"),
+    ("slime", "entity.parrot.imitate.slime"),
+    ("spider", "entity.parrot.imitate.spider"),
+    ("stray", "entity.parrot.imitate.stray"),
+    ("vex", "entity.parrot.imitate.vex"),
+    ("vindicator", "entity.parrot.imitate.vindicator"),
+    ("warden", "entity.parrot.imitate.warden"),
+    ("witch", "entity.parrot.imitate.witch"),
+    ("wither", "entity.parrot.imitate.wither"),
+    ("wither_skeleton", "entity.parrot.imitate.wither_skeleton"),
+    ("zoglin", "entity.parrot.imitate.zoglin"),
+    ("zombie", "entity.parrot.imitate.zombie"),
+    ("zombie_horse", "entity.parrot.imitate.zombie_horse"),
+    ("zombie_nautilus", "entity.parrot.imitate.zombie_nautilus"),
+    ("zombie_villager", "entity.parrot.imitate.zombie_villager"),
 ];
-
-/// `Parrot.MOB_SOUND_MAP`'s sound of a species (vanilla's table: packs go
-/// through `neoforge:parrot_imitations`, [`crate::neoforge_mob_maps`]).
-pub(crate) fn imitation(species: Species) -> Option<&'static str> {
-    IMITATIONS.iter().find(|i| i.0 == species).map(|i| i.1)
-}
 
 /// `Parrot.getPitch`.
 fn pitch(random: &mut impl RandomSource) -> f32 {
@@ -139,8 +123,7 @@ fn imitate_nearby_mobs(
 /// random imitable mob in `nearby` (`Parrot.imitateNearbyMobs`, half the time,
 /// those with a `silent` flag excluded after being picked), else its own
 /// ambient sound or a rare imitation (`Parrot.getAmbient`). `random` is drawn
-/// from in vanilla's order. Returns the sound, its volume and its pitch; the
-/// happy ghast's imitation is silent (`""`).
+/// from in vanilla's order. Returns the sound, its volume and its pitch.
 pub fn shoulder_sound(
     maps: &crate::neoforge_mob_maps::NeoForgeMobMaps,
     random: &mut impl RandomSource,
@@ -304,7 +287,7 @@ fn tree_pos(m: &Mob, w: &MobWorld) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mobs::sensor_scan_tests::kind;
+    use crate::mobs::{Species, sensor_scan_tests::kind};
     use horizon_core::random::LegacyRandom;
     use std::sync::Arc;
 

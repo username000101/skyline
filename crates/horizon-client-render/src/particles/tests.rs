@@ -2070,3 +2070,66 @@ fn a_registered_provider_moves_its_particle_from_the_packed_atlas() {
         "uv {uv:?} outside the provider-chosen spark_b frame {b:?}"
     );
 }
+
+#[test]
+fn freezing_particle_rolls_with_decay_and_sets_landing_lifetime_once() {
+    let source = ResourceSource::indexed(
+        [(
+            "assets/minecraft/particles/freezing.json".into(),
+            horizon_assets::resource_source::Resource::bytes(
+                br#"{"textures":["minecraft:freezing_0"]}"#.to_vec(),
+            ),
+        )]
+        .into(),
+    );
+    let mut engine = ParticleEngine::new(&source, &HashMap::new(), &HashSet::new());
+    with_empty_particle_level(|level| {
+        let mut p = engine
+            .probe_create(
+                &ParticleOptions::simple(ParticleType::Freezing),
+                [0.0; 3],
+                [0.0; 3],
+                42,
+                level,
+            )
+            .expect("freezing particle created");
+        assert!(matches!(
+            p.behaviour,
+            Behaviour::Freezing { landed: false, .. }
+        ));
+        assert_eq!(p.gravity, 0.125);
+        assert_eq!(p.friction, 1.0);
+        assert!(p.lifetime >= 10);
+        let Behaviour::Freezing { rot_speed, .. } = p.behaviour else {
+            unreachable!()
+        };
+        assert_eq!(p.roll, rot_speed * 5.0);
+        assert_eq!(p.o_roll, 0.0);
+        let expected_sprite =
+            engine.set_sprites[engine.set_of(ParticleType::Freezing).unwrap() as usize][0];
+        assert!(matches!(p.sprite, Sprite::Index(i) if i == expected_sprite));
+        // Set on_ground before the first tick: lifetime becomes age(1) + 20 = 21 once.
+        p.on_ground = true;
+        let initial_roll = p.roll;
+        engine.probe_tick(&mut p, level);
+        assert_eq!(p.age, 1);
+        assert_eq!(p.lifetime, 21);
+        assert!(matches!(
+            p.behaviour,
+            Behaviour::Freezing { landed: true, .. }
+        ));
+        let expected_roll =
+            initial_roll + std::f32::consts::PI * rot_speed * 2.0 * (-1.0f64 / 8.0).exp() as f32;
+        assert!((p.roll - expected_roll).abs() < 1e-6);
+        assert_eq!(p.o_roll, initial_roll);
+        // Subsequent grounded ticks must not extend lifetime again.
+        p.on_ground = true;
+        engine.probe_tick(&mut p, level);
+        assert_eq!(p.age, 2);
+        assert_eq!(p.lifetime, 21);
+        // Vertical speed stays clamped at -0.14.
+        p.velocity[1] = -0.5;
+        engine.probe_tick(&mut p, level);
+        assert_eq!(p.velocity[1], f64::from(-0.14f32));
+    });
+}

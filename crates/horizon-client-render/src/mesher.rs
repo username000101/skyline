@@ -2393,6 +2393,16 @@ impl<'a> Tints<'a> {
         [cx, cz, base_y]: [i32; 3],
         [x, y, z]: [i32; 3],
     ) -> u16 {
+        if region[1][1].is_some_and(Chunk::has_block_biomes) {
+            let rx = (x >> 4) + 1;
+            let rz = (z >> 4) + 1;
+            return region
+                .get(rz as usize)
+                .and_then(|row| row.get(rx as usize))
+                .copied()
+                .flatten()
+                .map_or(plains, |chunk| chunk.biome(x, base_y + y, z));
+        }
         let q = zoom.quart_at_block(BlockPos::new(cx * 16 + x, base_y + y, cz * 16 + z));
         Self::quart_biome(region, plains, [cx, cz], q)
     }
@@ -2420,6 +2430,11 @@ impl<'a> Tints<'a> {
     fn uniform_biome(&mut self) -> Option<u16> {
         if let Some(uniform) = self.uniform {
             return uniform;
+        }
+        // Sampling one block per quart cannot prove uniformity on a resolved grid.
+        if self.region[1][1].is_some_and(Chunk::has_block_biomes) {
+            self.uniform = Some(None);
+            return None;
         }
         let (r, [cx, cz, base_y]) = (self.radius, self.origin);
         // The base cells of blocks lo..=hi, and the cell past the last.
@@ -2529,7 +2544,16 @@ impl<'a> Tints<'a> {
                 }
                 let wx = bx + x + dx;
                 let mut biome = layer.zoomed[cell];
-                if biome == NO_BIOME {
+                if biome == NO_BIOME && self.region[1][1].is_some_and(Chunk::has_block_biomes) {
+                    biome = Self::biome_id(
+                        &self.zoom,
+                        self.region,
+                        self.plains,
+                        self.origin,
+                        [x + dx, y, z + dz],
+                    );
+                    layer.zoomed[cell] = biome;
+                } else if biome == NO_BIOME {
                     // BiomeManager.getBiome over the loaded chunks (plains
                     // where there is none): `quart_at_block`, its cell's
                     // corner jitter mixed once per layer.

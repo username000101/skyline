@@ -1463,15 +1463,17 @@ fn login_once(
     )
     .map_err(e)?;
     let mut rate_limited: Option<crate::auth::JoinError> = None;
+    let mut login_options = login::ClientOptions::default();
     let profile = loop {
-        let (id, payload) = c.recv().map_err(e)?;
-        match login::Clientbound::decode(id, &payload).map_err(e)? {
+        match login_options.receive(&mut c).map_err(e)? {
             login::Clientbound::Compression(p) => c.set_compression(p.threshold),
             login::Clientbound::LoginFinished(p) => {
                 // handleLoginFinished: the configuration listener takes over.
                 reached.store(Reached::LoggedIn as u8, Ordering::Release);
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-                    .map_err(e)?;
+                if !c.reader.protocol_779() {
+                    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                        .map_err(e)?;
+                }
                 break Some(p.profile);
             }
             login::Clientbound::Disconnect(p) => {
@@ -1829,11 +1831,12 @@ fn receive_play(
                 )?;
                 continue;
             }
-            let packet = match play::Clientbound::decode_with_payload_codecs(
-                id,
-                &payload,
-                &payloads.local.codecs,
-            ) {
+            let decoded = if reader.protocol_779() {
+                play::Clientbound::decode_779(id, &payload, Some(&payloads.local.codecs))
+            } else {
+                play::Clientbound::decode_with_payload_codecs(id, &payload, &payloads.local.codecs)
+            };
+            let packet = match decoded {
                 Ok(p) => p,
                 Err(err) => {
                     if id == horizon_protocol::ids::play::clientbound::PLAYER_POSITION
@@ -2234,7 +2237,10 @@ fn configure(
     // The connection's first configuration, not a reconfiguration from play.
     initial: bool,
 ) -> Result<Dynamic, Reason> {
-    let mut registries = Dynamic::default();
+    let mut registries = Dynamic {
+        block_biomes: reader.protocol_779(),
+        ..Dynamic::default()
+    };
     let mut content_verified = false;
     payloads.begin_configuration();
     let mut negotiation =

@@ -5,6 +5,9 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
+[26.3 and 26.4.1 release measurements](versions-4b107e5-b1c0943.md) compare
+factory ticks and chunk generation on one, four and eight workers.
+
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
 The [26.4.1 trial](version-ports.md) is a separate candidate.
