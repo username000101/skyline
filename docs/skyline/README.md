@@ -7,6 +7,9 @@ many-core hosts. Keep a working single-worker path.
 
 [26.3 and 26.4.1 release measurements](versions-4b107e5-b1c0943.md) compare
 factory ticks and chunk generation on one, four and eight workers.
+The [late tick investigation](late-ticks-b1c0943.md) locates the 44
+overruns in the creature loop. Reproduce the benchmark crashes before
+retuning the scheduler.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.

@@ -10,6 +10,20 @@ from tools import skyline_soak
 
 
 class SoakTests(unittest.TestCase):
+    def test_budget_matches_local_ticks_and_excludes_unmatched_overruns(self):
+        def run(*times):
+            return dict(tick_samples_ns=[[t * 10**6, 0, 0, 0, 0, 0, (t - 5) * 10**6]
+                                         for t in times])
+
+        rows = [run(80, 60, 55, 45), run(40, 50, 56, 52), run(40, 40, 57, 53)]
+        result = skyline_soak.budget_profile(rows, start=2)
+        self.assertEqual(result["over_by_run"], [[2, 3], [3, 4], [3, 4]])
+        self.assertEqual(result["repeated_ticks"], [3, 4])
+        self.assertEqual(result["matched"], 3)
+        self.assertEqual(result["mean_delta_ms"]["creature_loop"], 10)
+        with self.assertRaises(ValueError):
+            skyline_soak.budget_profile([run(60), run(40, 50)])
+
     def test_nav_profile_cuts_each_repeat_separately_and_counts_large_batches(self):
         rows = [dict(tick_samples_ns=[[1], [1]], nav_phases=[[n, 500, 3000, c], [9000]*4])
                 for n, c in [(1000, 127), (3000, 128)]]

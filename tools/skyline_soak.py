@@ -85,6 +85,32 @@ def matched_pushes(control, candidate):
             "shared_us": statistics.mean(new for _, new in selected) / 1000}
 
 
+def budget_profile(repeats, start=1):
+    """Compare overruns with on-budget samples at the same tick of the same fixture."""
+    series = [r["tick_samples_ns"] for r in repeats]
+    bench.require(bool(series) and 1 <= start <= len(series[0]), "Invalid budget window")
+    runs = [[] for _ in series]
+    repeated = []
+    deltas = []
+    for tick, samples in enumerate(zip(*series, strict=True), 1):
+        if tick < start:
+            continue
+        controls = [s for s in samples if s[0] <= 50_000_000]
+        if len(samples) - len(controls) >= 2:
+            repeated.append(tick)
+        if len(controls) == len(samples):
+            continue
+        baseline = [statistics.mean(col) for col in zip(*controls, strict=True)]
+        for run, sample in zip(runs, samples, strict=True):
+            if sample[0] > 50_000_000:
+                run.append(tick)
+                if controls:
+                    deltas.append([x - y for x, y in zip(sample, baseline, strict=True)])
+    return dict(over_by_run=runs, repeated_ticks=repeated, matched=len(deltas),
+                mean_delta_ms={name: statistics.mean(col) / 1e6 for name, col in
+                               zip(bench.TICK_COLUMNS, zip(*deltas), strict=True)} if deltas else {})
+
+
 def tail_profile(repeats):
     """Locate the slowest 1% in repeat-local time, preserving ties by input order."""
     series = [r["tick_samples_ns"] for r in repeats]
