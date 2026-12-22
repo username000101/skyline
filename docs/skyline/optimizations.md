@@ -1,6 +1,7 @@
 # Skyline optimization inventory
 
-The reference release for this inventory is 26.3 at `110e213`. Keep
+The current baseline is [26.4.1](version-ports.md). The original
+optimization reference is 26.3 at `110e213`. Keep
 logical 20 TPS, turn order, RNG draws and externally visible effects.
 An optimization can be carried as source without being proven on a new
 release. Each row describes what to recheck after a port.
@@ -13,9 +14,13 @@ release. Each row describes what to recheck after a port.
 | Body environment | Prepare independent fluid, eye and fire queries. Keep state mutation and dependent effects ordered. | [Body trials](ticks-17d2cfd.md), fluid heights and exposure on moving boundaries |
 | Navigation | Prepare ground requests, split A* work and validate target, terrain, body and limits. Check ordered writes and current route area before reusing a refresh. | [Navigation](nav-3d3b9a0.md), path oracles, 21st tick, first 355 ticks, delayed paths and changed targets |
 | Combat | Validate slot identity before indexed lookup. Preserve damage and deferred event order. | [Integration](entities-a495c46.md), live removals, knockback, enchantments and counterattacks |
+| World generation | Retain generated terrain, seed and decoration order across worker counts. | Compare terrain and decoration snapshots before timing. Exercise scheduled ticks and redstone. |
+| Storage | Preserve quart samples and the target of biome-only retrogen. Distinguish resolved block palettes from noise biomes. | Check upgrades on copies, reopen, compare ready columns and continue unfinished decoration. |
+| Network | Preserve negotiated chunk layout across dimensions, including block-resolution biome updates. | Check packet and palette parity, then join an official server and count loaded chunks. |
 | Instrumentation | Keep isolated seeded fixtures, serial controls and per-tick hashes. The 64-slot sweep experiment stays benchmark-only. | [Runner](benchmarks.md), [sweeps](sweeps-db5eac0.md), compare identical inputs and build settings |
 
-The [last long comparison](nav-3d3b9a0.md) recorded 148 over-budget
+The [26.4.1 measurements](versions-4b107e5-b1c0943.md) supersede earlier
+timings for new work. The [26.3 navigation comparison](nav-3d3b9a0.md) recorded 148 over-budget
 ticks on eight workers versus 385 ordered in 6000 samples, with a higher
 p99. Reopen ticks 157–230 before increasing dispatch. The convoy is a
 synthetic workload. It does not establish Create compatibility. Chunk

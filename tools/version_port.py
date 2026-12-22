@@ -41,7 +41,7 @@ import urllib.request
 import zipfile
 
 try:
-    from . import class_index, lab, port_harness, port_publish, port_regen, port_report, vanilla_map
+    from . import class_index, lab, port_harness, port_publish, port_regen, port_report, skyline_port, vanilla_map
 except ImportError:
     import class_index
     import lab
@@ -49,6 +49,7 @@ except ImportError:
     import port_publish
     import port_regen
     import port_report
+    import skyline_port
     import vanilla_map
 
 MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
@@ -623,12 +624,34 @@ def report(args):
     regenerated, ran = directory / "regen.json", directory / "harnesses.json"
     regenerated = json.loads(regenerated.read_text()) if regenerated.exists() else None
     ran = json.loads(ran.read_text()) if ran.exists() and not args.results else None
+    worktree = getattr(args, "worktree", None)
+    selected = getattr(args, "run_skyline", None)
+    if selected and not worktree:
+        raise SystemExit("--run-skyline requires an explicit --worktree")
+    base = getattr(args, "base", None) or (regenerated or {}).get("base")
+    recorded = (regenerated or {}).get("candidate")
+    if worktree and not base:
+        raise SystemExit("Supply --base when there is no recorded regen base")
+    source = None
+    if worktree or (recorded and base and (Path(recorded) / ".git").exists()):
+        source = skyline_port.candidate_changes(worktree or recorded, base, args.old, args.new)
     built = port_report.build(result, mapping, args.old, args.new, load(pinned(), "facts.json"), results,
-                              regen=regenerated, harnesses=ran)
-    lab.write_json(directory / "report.json", built)
-    (directory / "report.md").write_text(port_report.markdown(built))
-    print("\n".join(port_report.markdown(built).splitlines()[:args.lines]))
+                              regen=regenerated, harnesses=ran, skyline_source=source)
+    plan = built["skyline_plan"]
+
+    def save_report():
+        plan["results"] = skyline_port.results(plan, directory, args.old, args.new)
+        lab.write_json(directory / "report.json", built)
+        summary = port_report.markdown(built)
+        (directory / "report.md").write_text(summary, encoding="utf-8")
+        return summary
+
+    print("\n".join(save_report().splitlines()[:args.lines]))
     print(f"\n{directory / 'report.md'} ({len(built['items'])} items)")
+    if selected:
+        status = skyline_port.run_checks(plan, selected, worktree, directory, args.old, args.new)
+        save_report()
+        return status
     return 0
 
 
@@ -667,9 +690,11 @@ def port(args):
     for version in (old, args.new):
         prepare(argparse.Namespace(version=version, download=False, jobs=args.jobs))
     diff(argparse.Namespace(old=old, new=args.new))
+    status = 0
     if not args.no_regen:
-        regen(argparse.Namespace(new=args.new, base=args.base, worktree=None, only=None))
-    return report(argparse.Namespace(old=old, new=args.new, results=args.results, lines=args.lines))
+        status = regen(argparse.Namespace(new=args.new, base=args.base, worktree=None, only=None))
+    reported = report(argparse.Namespace(old=old, new=args.new, results=args.results, lines=args.lines))
+    return status or reported
 
 
 # --- gc ----------------------------------------------------------------------------------------------------
@@ -733,6 +758,10 @@ def main():
     command = commands.add_parser("report", help="the ranked port report of a diff")
     command.add_argument("old")
     command.add_argument("new")
+    command.add_argument("--worktree", help="Skyline candidate to compare (defaults to the regen checkout)")
+    command.add_argument("--base", help="Skyline starting commit (defaults to the recorded regen base)")
+    command.add_argument("--run-skyline", nargs="+", metavar="CHECK",
+                         help="run named validation groups in an explicit candidate after writing the report")
     command.add_argument("--results", help="tools/parity.py's state.json from a run against NEW (default: "
                                            "harnesses.json, when version_port.py harnesses ran)")
     command.add_argument("--lines", type=int, default=60, help="how much of report.md to print")

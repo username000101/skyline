@@ -40,6 +40,59 @@ revert. Inspect the base-to-candidate diff too. Never discard work to
 retry a generator. Commit fixes first. Keep generated reports and all
 game data outside the tracked tree. No publication is part of this flow.
 
+## Carrying optimizations into the next candidate
+
+Use the driver from the source checkout. Set `HORIZON_VERSIONS` to an
+absolute private store. Set `OLD` to the current pin, `NEW` to the
+target release and `CANDIDATE` to the path printed by regeneration.
+Start from a clean, committed Skyline checkout.
+
+```sh
+python3 tools/version_port.py port "$NEW" --base HEAD
+python3 tools/version_port.py report "$OLD" "$NEW" --worktree "$CANDIDATE"
+```
+
+The candidate inherits the fork through Git ancestry. The report combines
+Vanilla classes, mapped Rust files, registries, version facts and worldgen
+data with the **actual committed diff** from the base to the candidate tip.
+This includes manual repairs after regeneration. Renames appear as removal
+and addition so a moved optimization is visible even if its new name falls
+outside the inventory. Check the implementation when a path changes.
+An unchanged path alone cannot prove compatibility.
+
+The default report looks up the worktree and base in `regen.json`. Without
+a candidate, it still shows Vanilla matches and labels the missing comparison.
+For a separate checkout with no regeneration record, supply both
+`--worktree PATH` and `--base OLD_COMMIT`. The two commits must pin the
+requested versions and the base must be an ancestor. Regenerate the report
+after committing repairs. A generator failure leaves a report and a nonzero
+exit code from `port`.
+
+Once target resources are prepared, run individual groups from the plan.
+Execution always requires an explicit clean worktree. The report alone
+never starts builds or benchmarks.
+
+```sh
+python3 tools/version_port.py report "$OLD" "$NEW" --worktree "$CANDIDATE" --run-skyline replay
+python3 tools/version_port.py report "$OLD" "$NEW" --worktree "$CANDIDATE" --run-skyline parity chunks
+```
+
+* `replay` checks ordered and verifying convoy trajectories. `timing`
+  measures adaptive runs separately with audit hashes disabled.
+* `contacts` adds pair planning and final pushes. `navigation` splits
+  request preparation and route checks. `chunks` checks snapshots on
+  1, 4 and 8 workers before measuring. These groups follow matched areas.
+* `parity` selects a short first pass by affected area. The broader inferred
+  harnesses remain in `report.json` under `skyline.<area>.harnesses`.
+  Full target parity, real connections, migration on copies and comparisons
+  against the old release remain separate checks.
+
+Each invocation writes to a fresh directory under
+`diff-OLD-NEW/skyline/COMMIT/`. The first failed group stops the run.
+The Markdown and JSON reports show only the latest matching result per
+group for the same base, clean revision, versions and command. Recheck
+after local toolchain or resource changes. No group authorizes a merge.
+
 ## Reproduce the 26.4.1 trial
 
 Use the Skyline driver at `dd916be` or later, Python 3, Java 25 and

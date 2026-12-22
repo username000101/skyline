@@ -303,7 +303,8 @@ def harness_items(ran, items, new):
     return found
 
 
-def build(diff, mapping, old, new, pinned_facts, results=None, root=ROOT, regen=None, harnesses=None):
+def build(diff, mapping, old, new, pinned_facts, results=None, root=ROOT, regen=None, harnesses=None,
+          skyline_source=None):
     """The report: summary, ranked items and what came out clean. pinned_facts: the facts of the version the
     code states today (to find where it states them); results: {harness: "pass" | "fail"} against NEW; regen:
     version_port.py regen's result (without it, the tables a diff makes stale are listed to regenerate);
@@ -329,9 +330,11 @@ def build(diff, mapping, old, new, pinned_facts, results=None, root=ROOT, regen=
             or diff["items"].get("format")):
         clean.append("items")
     classes = diff["classes"]
+    areas = skyline_port.impact(diff, mapping, (skyline_source or {}).get("changed", []))
     return {
         "old": old, "new": new,
-        "skyline": skyline_port.impact(diff, mapping),
+        "skyline": areas,
+        "skyline_plan": skyline_port.plan(areas, skyline_source),
         "summary": {
             "facts": diff["facts"], "ranks": dict(sorted(Counter(i["rank"] for i in items).items())),
             "classes": {"added": len(classes["added"]), "removed": len(classes["removed"]),
@@ -381,6 +384,8 @@ def markdown(report, limit=12):
                      f"{h['fail']} fail; {h['new']} newly failing, {h['known']} failing on {report['old']} too")
     if "skyline" in report:
         lines += skyline_port.markdown(report["skyline"])
+    if "skyline_plan" in report:
+        lines += skyline_port.plan_markdown(report["skyline_plan"])
     names = {1: "Blocks the switch", 2: "Proved by a harness: rerun it", 3: "Ported, no harness",
              4: "New content", 5: "Not ported"}
     for rank in sorted({i["rank"] for i in report["items"]}):
