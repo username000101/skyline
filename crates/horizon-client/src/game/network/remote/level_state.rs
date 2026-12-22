@@ -61,8 +61,11 @@ impl Game<'_> {
             r.banners = banners;
             let bits = ceil_log2(biomes.len());
             let column = r.chunk_format.layout();
-            r.chunk_format =
-                Arc::new(ChunkFormat::new(&r.dimension, biomes, bits).in_column(column));
+            r.chunk_format = Arc::new(
+                ChunkFormat::new(&r.dimension, biomes, bits)
+                    .with_block_biomes(registries.block_biomes)
+                    .in_column(column),
+            );
             r.registries = registries;
             r.resolve_clocks();
         }

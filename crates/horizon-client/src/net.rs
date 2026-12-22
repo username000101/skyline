@@ -2237,7 +2237,10 @@ fn configure(
     // The connection's first configuration, not a reconfiguration from play.
     initial: bool,
 ) -> Result<Dynamic, Reason> {
-    let mut registries = Dynamic::default();
+    let mut registries = Dynamic {
+        block_biomes: reader.protocol_779(),
+        ..Dynamic::default()
+    };
     let mut content_verified = false;
     payloads.begin_configuration();
     let mut negotiation =

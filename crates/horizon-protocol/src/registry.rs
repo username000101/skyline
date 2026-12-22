@@ -162,6 +162,8 @@ impl Builtin {
 /// Registries synchronized during configuration, in arrival order.
 #[derive(Clone, Debug, Default)]
 pub struct Dynamic {
+    /// The peer sends resolved biomes for every block instead of noise cells.
+    pub block_biomes: bool,
     pub registries: HashMap<String, Vec<(String, Option<Tag>)>>,
     /// The tags the server sent, by registry: each tag's entries by id.
     pub tags: HashMap<String, HashMap<String, Vec<i32>>>,
@@ -220,6 +222,7 @@ impl Dynamic {
         let Self {
             registries,
             tags,
+            block_biomes: _,
             custom_components: _,
             menu_extra_revision: _,
             entry_count: _,

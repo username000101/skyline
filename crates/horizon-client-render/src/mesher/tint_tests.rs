@@ -15,6 +15,37 @@ fn biomes() -> Biomes {
     .unwrap()
 }
 
+#[test]
+fn resolved_block_biomes_bypass_zoom_across_chunk_edges() {
+    let make = |cx, default, edge| {
+        let mut chunk = Chunk::empty(cx, 0);
+        for section in &mut chunk.sections {
+            std::sync::Arc::make_mut(section).biomes =
+                horizon_core::paletted::PalettedContainer::new(
+                    crate::chunk::BLOCK_BIOME_STRATEGY,
+                    default,
+                );
+        }
+        std::sync::Arc::make_mut(&mut chunk.sections[0])
+            .biomes
+            .set(15, edge);
+        chunk
+    };
+    let center = make(0, 7, 9);
+    let west = make(-1, 3, 5);
+    let mut region = [[None; 3]; 3];
+    region[1][1] = Some(&center);
+    region[1][0] = Some(&west);
+    for seed in [0, 1234] {
+        let sample =
+            |x| Tints::biome_id(&BiomeZoom::new(seed), &region, 0, [0, 0, MIN_Y], [x, 0, 0]);
+        assert_eq!(
+            [sample(-1), sample(0), sample(14), sample(15), sample(16)],
+            [5, 7, 7, 9, 0]
+        );
+    }
+}
+
 /// A chunk whose every quart cell holds `biome`.
 fn filled(cx: i32, cz: i32, biome: u16) -> Chunk {
     let mut chunk = Chunk::empty(cx, cz);
