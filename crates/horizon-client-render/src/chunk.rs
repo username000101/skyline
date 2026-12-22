@@ -264,7 +264,10 @@ impl Default for ColumnLayout {
 /// Biomes are 4x4x4 containers with 16-bit IDs, including saved placeholders.
 pub const BIOME_STRATEGY: Strategy = Strategy::biomes(16);
 /// Resolved 16³ biomes use the block container layout with client biome IDs.
-pub const BLOCK_BIOME_STRATEGY: Strategy = Strategy::blocks(16);
+pub const BLOCK_BIOME_STRATEGY: Strategy = Strategy {
+    kind: horizon_core::paletted::Kind::BlockBiomes,
+    global_bits: 16,
+};
 
 /// Bits of the block states' global palette: 16 for vanilla's 35,723 states
 /// (what vanilla servers and clients send), more when content mods add states

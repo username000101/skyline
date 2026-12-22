@@ -45,7 +45,9 @@ use crate::{
     Result,
     beehive::BeehiveExt,
     biome::Biomes,
-    chunk::{BIOME_STRATEGY, Chunk, ColumnLayout, Light, Section, block_strategy},
+    chunk::{
+        BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, Chunk, ColumnLayout, Light, Section, block_strategy,
+    },
     mobs::{spawner::SpawnerExt, trial_spawner::TrialSpawnerExt},
     streaming::ChunkGenerator,
 };
@@ -1989,7 +1991,14 @@ fn encode_sections(
         let mut entries = vec![
             ("Y", Tag::Byte(y as i8)),
             ("block_states", block_states),
-            ("biomes", biomes_tag),
+            (
+                if section.biomes.strategy() == BLOCK_BIOME_STRATEGY {
+                    "biomes"
+                } else {
+                    "noise_biomes"
+                },
+                biomes_tag,
+            ),
         ];
         if chunk.lit {
             let block_lit = section.light.any(15);
@@ -2116,12 +2125,16 @@ fn encode_root(
     let mut root = extras
         .map(|e| Tag::Compound(e.root.clone()))
         .unwrap_or_else(|| Tag::Compound(Compound::new()));
+    set_saved_status(
+        &mut root,
+        ChunkStatus::Full,
+        sections.iter().any(|s| s.get("noise_biomes").is_some()),
+    );
     for (key, value) in [
         ("DataVersion", Tag::Int(DATA_VERSION)),
         ("xPos", Tag::Int(chunk.x)),
         ("zPos", Tag::Int(chunk.z)),
         ("yPos", Tag::Int(shape.min_section())),
-        ("Status", string("minecraft:full")),
         ("LastUpdate", Tag::Long(extras.map_or(0, |e| e.last_update))),
         ("isLightOn", Tag::Byte(i8::from(chunk.lit))),
         ("sections", Tag::List(sections)),
@@ -2198,13 +2211,70 @@ fn encode_root(
         tag: root,
     }
 }
+/// The 26.3 data fix defers only biome resolution. Its target is the terrain
+/// already on disk, including all completed decoration. Never skip other work
+/// (in particular below-zero retrogen) by promoting arbitrary targets.
+pub fn saved_status(tag: &Tag) -> Option<&Tag> {
+    if let Some(legacy) = tag.get("Status") {
+        return Some(legacy);
+    }
+    let status = tag.get("status")?;
+    if matches!(status, Tag::String(s) if matches!(s.to_string_lossy().as_str(), "minecraft:noise_biomes" | "noise_biomes"))
+        && let Some(retro) = tag.get("retrogen")
+        && retro.get("has_below_zero_retrogen").is_none()
+        && let Some(Tag::List(tasks)) = retro.get("statuses_to_rerun")
+        && matches!(tasks.as_slice(), [Tag::String(s)] if matches!(s.to_string_lossy().as_str(), "minecraft:biomes" | "biomes"))
+        && let Some(target) = retro.get("target_status")
+    {
+        return Some(target);
+    }
+    Some(status)
+}
+
+fn set_saved_status(tag: &mut Tag, status: ChunkStatus, noise: bool) {
+    if noise {
+        put(tag, "status", string("minecraft:noise_biomes"));
+        put(
+            tag,
+            "retrogen",
+            Tag::compound([
+                ("target_status", string(status.name())),
+                (
+                    "statuses_to_rerun",
+                    Tag::List(vec![string("minecraft:biomes")]),
+                ),
+            ]),
+        );
+    } else {
+        put(tag, "status", string(status.name()));
+    }
+}
+
+/// Old Skyline saves used quart-sized "biomes" and uppercase Status even
+/// at DataVersion 5141. A uniform palette alone cannot tell the sizes apart.
+fn saved_biomes<'a>(root: &Tag, section: &'a Tag) -> Option<(&'a Tag, bool)> {
+    if root.get("Status").is_none()
+        && root.get("status").is_some()
+        && !matches!(root.get("status"), Some(Tag::String(s)) if s.to_string_lossy().ends_with("noise_biomes"))
+        && let Some(data) = section.get("biomes")
+    {
+        return Some((data, true));
+    }
+    section
+        .get("noise_biomes")
+        .or_else(|| section.get("biomes"))
+        .map(|data| (data, false))
+}
+
 /// Root keys `encode_with` regenerates; everything else is kept as loaded.
-const GENERATED_KEYS: [&str; 14] = [
+const GENERATED_KEYS: [&str; 16] = [
     "DataVersion",
     "xPos",
     "zPos",
     "yPos",
     "Status",
+    "status",
+    "retrogen",
     "LastUpdate",
     "isLightOn",
     "sections",
@@ -2227,7 +2297,7 @@ pub fn decode_with(
     tables: Option<&SaveTables>,
     layout: ColumnLayout,
 ) -> Option<Chunk> {
-    if text(root.tag.get("Status")).is_some_and(|s| s != "minecraft:full" && s != "full") {
+    if text(saved_status(&root.tag)).is_some_and(|s| s != "minecraft:full" && s != "full") {
         return None;
     }
     decode_column(root, registry, biomes, tables, layout)
@@ -2294,7 +2364,7 @@ fn decode_column(
                 target.blocks = blocks;
             }
         }
-        if let Some(b) = section.get("biomes")
+        if let Some((b, resolved)) = saved_biomes(&root.tag, section)
             && let Some(Tag::List(palette)) = b.get("palette")
         {
             let ids: Vec<u16> = palette
@@ -2312,9 +2382,15 @@ fn decode_column(
             };
             let palette: Vec<u32> = ids.iter().map(|&id| u32::from(id)).collect();
             let target = Arc::make_mut(&mut chunk.sections[si]);
-            if let Ok(container) =
-                PalettedContainer::from_packed(BIOME_STRATEGY, palette.clone(), data.as_deref())
-            {
+            if let Ok(container) = PalettedContainer::from_packed(
+                if resolved {
+                    BLOCK_BIOME_STRATEGY
+                } else {
+                    BIOME_STRATEGY
+                },
+                palette.clone(),
+                data.as_deref(),
+            ) {
                 target.biomes = container;
             } else if let Some(&first) = palette.first() {
                 target.biomes = PalettedContainer::new(BIOME_STRATEGY, first);
@@ -2549,8 +2625,9 @@ pub fn encode_proto(
             ));
         }
     }
+    let noise = root.tag.get("retrogen").is_some();
+    set_saved_status(&mut root.tag, status, noise);
     for (key, value) in [
-        ("Status", string(status.name())),
         ("isLightOn", Tag::Byte(0)),
         ("block_entities", Tag::List(proto.block_entities.clone())),
         ("entities", Tag::List(proto.entities.clone())),
@@ -2573,7 +2650,7 @@ pub fn decode_proto(
     tables: Option<&SaveTables>,
     layout: ColumnLayout,
 ) -> Option<SavedProto> {
-    let status = ChunkStatus::parse(&text(root.tag.get("Status"))?).ok()?;
+    let status = ChunkStatus::parse(&text(saved_status(&root.tag))?).ok()?;
     if !(ChunkStatus::Terrain..ChunkStatus::Full).contains(&status) {
         return None;
     }
@@ -4233,10 +4310,7 @@ impl SaveDir {
         };
         let Some(chunk) = self.decode_full_chunk(&root, registry, biomes) else {
             if self.backend.is_some()
-                && root
-                    .tag
-                    .get("Status")
-                    .and_then(|tag| ChunkStatus::from_nbt(tag).ok())
+                && saved_status(&root.tag).and_then(|tag| ChunkStatus::from_nbt(tag).ok())
                     == Some(ChunkStatus::Full)
             {
                 self.report_read_failure("region", x, z, &"invalid native full chunk record");
@@ -4356,9 +4430,7 @@ impl SaveDir {
         let tables = self.tables.get().map(|t| &**t);
         let Some(proto) = decode_proto(&root, registry, biomes, tables, self.shape.column()) else {
             if self.backend.is_some()
-                && root
-                    .tag
-                    .get("Status")
+                && saved_status(&root.tag)
                     .and_then(|tag| ChunkStatus::from_nbt(tag).ok())
                     .is_some_and(|status| {
                         (ChunkStatus::Terrain..ChunkStatus::Full).contains(&status)
@@ -4749,7 +4821,7 @@ impl SaveDir {
         }
         match self.try_read_record_raw("region", x, z) {
             Ok(Some(root)) => {
-                !text(root.tag.get("Status")).is_some_and(|s| s != "minecraft:full" && s != "full")
+                !text(saved_status(&root.tag)).is_some_and(|s| s != "minecraft:full" && s != "full")
             }
             _ => false,
         }
@@ -5034,12 +5106,8 @@ pub fn validate_saved_poi_sections(record: &NamedTag) -> Result<()> {
 
 /// Validate the terrain fields shared by native loading and offline conversion.
 pub fn validate_saved_chunk_header(record: &NamedTag) -> Result<ChunkStatus> {
-    let status = ChunkStatus::from_nbt(
-        record
-            .tag
-            .get("Status")
-            .ok_or("missing saved chunk status")?,
-    )?;
+    let status =
+        ChunkStatus::from_nbt(saved_status(&record.tag).ok_or("missing saved chunk status")?)?;
     if !matches!(
         record
             .tag
@@ -7613,11 +7681,13 @@ fn decode_lod_surfaces(
             if !palette.iter().flatten().any(|&(_, _, kept)| kept) {
                 continue;
             }
-            // Each 4x4x4 cell's biome; 0 where the section's biomes do not say.
-            let mut cell_biomes = [0u16; 64];
-            if let Some(container) = section.get("biomes")
+            let mut storage = [0u16; 4096];
+            let saved = saved_biomes(&root.tag, section);
+            let resolved = saved.is_some_and(|(_, resolved)| resolved);
+            let cell_biomes = &mut storage[..if resolved { 4096 } else { 64 }];
+            if let Some((container, _)) = saved
                 && let Some(Tag::List(names)) = container.get("palette")
-                && lod_palette_indices(container, &mut cell_biomes, 1).is_some()
+                && lod_palette_indices(container, cell_biomes, 1).is_some()
             {
                 let ids: Vec<u16> = names
                     .iter()
@@ -7626,7 +7696,7 @@ fn decode_lod_surfaces(
                         _ => 0,
                     })
                     .collect();
-                for biome in &mut cell_biomes {
+                for biome in cell_biomes.iter_mut() {
                     *biome = ids.get(usize::from(*biome)).copied().unwrap_or(0);
                 }
             }
@@ -7640,7 +7710,11 @@ fn decode_lod_surfaces(
                         else {
                             continue;
                         };
-                        let biome = cell_biomes[(y / 4) * 16 + (z / 4) * 4 + x / 4];
+                        let biome = cell_biomes[if resolved {
+                            y * 256 + cell
+                        } else {
+                            (y / 4) * 16 + (z / 4) * 4 + x / 4
+                        }];
                         let height = section_y * 16 + y as i32 + 1;
                         if column.surface.is_none() {
                             if fluid {

@@ -25,7 +25,7 @@ fn a_biome_the_world_lacks_is_saved_back_unchanged() {
         };
         sections
             .iter()
-            .filter_map(|s| match s.get("biomes")?.get("palette")? {
+            .filter_map(|s| match s.get("noise_biomes")?.get("palette")? {
                 Tag::List(p) => Some(p.clone()),
                 _ => None,
             })
@@ -109,7 +109,7 @@ fn vanilla_biome_palettes_are_byte_identical_after_reload() {
             .map(|section| {
                 let tag = NamedTag {
                     name: "".into(),
-                    tag: section.get("biomes").expect("biomes").clone(),
+                    tag: section.get("noise_biomes").expect("biomes").clone(),
                 };
                 horizon_core::nbt::write_named(&tag, horizon_core::nbt::Limits::default())
                     .expect("NBT")

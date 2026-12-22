@@ -13,10 +13,7 @@ pub fn decode_saved_full_strict(root: &NamedTag, context: &BackendContext<'_>) -
     let Some(Tag::List(sections)) = tag.get("sections") else {
         return Err("missing or invalid sections list".into());
     };
-    if tag
-        .get("Status")
-        .is_some_and(|status| !matches!(status, Tag::String(_)))
-    {
+    if super::saved_status(tag).is_some_and(|status| !matches!(status, Tag::String(_))) {
         return Err("invalid chunk Status".into());
     }
     if tag
@@ -53,7 +50,7 @@ pub fn decode_saved_full_strict(root: &NamedTag, context: &BackendContext<'_>) -
                         return Err(format!("section Y {y}: invalid {name} layer").into());
                     }
                 }
-                "block_states" | "biomes" => {
+                "block_states" | "biomes" | "noise_biomes" => {
                     let inside = context.shape.has_section(i32::from(y));
                     if name == "block_states" {
                         check_palette(value, block_strategy(), |entry| {

@@ -202,6 +202,170 @@ pub(super) mod tests {
         )
     }
 
+    fn old_column(status: &str) -> NamedTag {
+        let mut tag = Tag::compound([
+            ("DataVersion", Tag::Int(5023)),
+            ("Status", string(status)),
+            ("xPos", Tag::Int(2)),
+            ("zPos", Tag::Int(3)),
+            (
+                "sections",
+                Tag::List(vec![Tag::compound([
+                    ("Y", Tag::Byte(-4)),
+                    (
+                        "block_states",
+                        Tag::compound([("palette", Tag::List(vec![string("minecraft:stone")]))]),
+                    ),
+                    (
+                        "biomes",
+                        Tag::compound([
+                            (
+                                "palette",
+                                Tag::List(vec![
+                                    string("minecraft:plains"),
+                                    string("minecraft:forest"),
+                                ]),
+                            ),
+                            ("data", Tag::LongArray(vec![i64::MIN])),
+                        ]),
+                    ),
+                ])]),
+            ),
+        ]);
+        horizon_world::datafix::update_chunk(&mut tag, "minecraft:overworld", None);
+        NamedTag {
+            name: "".into(),
+            tag,
+        }
+    }
+
+    #[test]
+    fn migrated_full_terrain_keeps_quart_biomes_across_saves() {
+        let registry = static_registry();
+        let biomes = test_biomes(&["badlands", "forest", "plains"]);
+        let mut root = old_column("minecraft:full");
+        for _ in 0..2 {
+            let chunk = decode(&root, registry, &biomes).unwrap();
+            let section = &chunk.sections[0];
+            assert_eq!(
+                section.blocks.get(0),
+                registry.default_state("minecraft:stone").unwrap().0
+            );
+            assert_eq!(
+                section.biomes.get(0),
+                u32::from(biomes.id("minecraft:plains"))
+            );
+            assert_eq!(
+                section.biomes.get(63),
+                u32::from(biomes.id("minecraft:forest"))
+            );
+            root = encode(&chunk, registry, &biomes);
+            assert!(root.tag.get("Status").is_none());
+            assert_eq!(
+                text(root.tag.get("status")).as_deref(),
+                Some("minecraft:noise_biomes")
+            );
+            assert_eq!(
+                text(root.tag.get("retrogen").unwrap().get("target_status")).as_deref(),
+                Some("minecraft:full")
+            );
+        }
+    }
+
+    #[test]
+    fn migration_does_not_skip_other_pending_stages() {
+        let mut root = old_column("minecraft:full");
+        put(
+            &mut root.tag,
+            "retrogen",
+            Tag::compound([
+                ("target_status", string("minecraft:full")),
+                (
+                    "statuses_to_rerun",
+                    Tag::List(vec![
+                        string("minecraft:biomes"),
+                        string("minecraft:terrain"),
+                    ]),
+                ),
+            ]),
+        );
+        let biomes = test_biomes(&["forest", "plains"]);
+        assert!(decode(&root, static_registry(), &biomes).is_none());
+    }
+
+    #[test]
+    fn migrated_proto_resumes_at_saved_decoration_stage() {
+        let registry = static_registry();
+        let biomes = test_biomes(&["forest", "plains"]);
+        for (stage, decorated) in [("minecraft:terrain", false), ("minecraft:features", true)] {
+            let mut root = old_column(stage);
+            for _ in 0..2 {
+                assert!(decode(&root, registry, &biomes).is_none());
+                let proto =
+                    decode_proto(&root, registry, &biomes, None, ColumnLayout::VANILLA).unwrap();
+                assert_eq!(proto.decorated, decorated);
+                root = encode_proto(&proto, registry, &biomes, None, LevelShape::OVERWORLD);
+            }
+        }
+    }
+
+    #[test]
+    fn resolved_biomes_use_one_bit_for_two_names_across_4096_blocks() {
+        let registry = static_registry();
+        let biomes = test_biomes(&["forest", "plains"]);
+        let mut words = vec![0; 64];
+        words[63] = i64::MIN;
+        let mut root = NamedTag {
+            name: "".into(),
+            tag: Tag::compound([
+                ("status", string("minecraft:full")),
+                ("xPos", Tag::Int(1)),
+                ("zPos", Tag::Int(0)),
+                (
+                    "sections",
+                    Tag::List(
+                        (-4..20)
+                            .map(|y| {
+                                Tag::compound([
+                                    ("Y", Tag::Byte(y)),
+                                    (
+                                        "biomes",
+                                        Tag::compound([
+                                            (
+                                                "palette",
+                                                Tag::List(vec![
+                                                    string("minecraft:plains"),
+                                                    string("minecraft:forest"),
+                                                ]),
+                                            ),
+                                            ("data", Tag::LongArray(words.clone())),
+                                        ]),
+                                    ),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]),
+        };
+        for _ in 0..2 {
+            let chunk = decode(&root, registry, &biomes).unwrap();
+            assert_eq!(
+                chunk.sections[0].biomes.get(4094),
+                u32::from(biomes.id("minecraft:plains"))
+            );
+            assert_eq!(
+                chunk.sections[0].biomes.get(4095),
+                u32::from(biomes.id("minecraft:forest"))
+            );
+            root = encode(&chunk, registry, &biomes);
+            assert_eq!(
+                text(root.tag.get("status")).as_deref(),
+                Some("minecraft:full")
+            );
+        }
+    }
+
     fn sample_chunk(cx: i32, cz: i32, state_count: u32, biome_count: u32) -> Chunk {
         let mut chunk = Chunk::empty(cx, cz);
         chunk.lit = true;

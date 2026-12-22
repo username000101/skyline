@@ -22,6 +22,8 @@ pub enum Kind {
     Blocks,
     /// `Strategy.createForBiomes`: 64 entries, linear palettes up to 3 bits.
     Biomes,
+    /// Resolved 26.4 biomes use biome palette widths at block resolution.
+    BlockBiomes,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Strategy {
@@ -52,7 +54,7 @@ impl Strategy {
     }
     pub const fn entries(self) -> usize {
         match self.kind {
-            Kind::Blocks => 4096,
+            Kind::Blocks | Kind::BlockBiomes => 4096,
             Kind::Biomes => 64,
         }
     }
@@ -61,7 +63,7 @@ impl Strategy {
             (_, 0) => Config::Single,
             (Kind::Blocks, 1..=4) => Config::List(4),
             (Kind::Blocks, 5..=8) => Config::List(bits),
-            (Kind::Biomes, 1..=3) => Config::List(bits),
+            (Kind::Biomes | Kind::BlockBiomes, 1..=3) => Config::List(bits),
             _ => Config::Global,
         }
     }
