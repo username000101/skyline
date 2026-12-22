@@ -71,3 +71,17 @@ with `0xC0000005`. A 26.4.1 ordered control with one worker, serial grid
 and serial pushes also exited with that code. The failure can occur
 without adaptive scheduling. The exit code alone cannot establish
 whether these crashes share a cause.
+
+### Last Windows runs before moving hosts
+
+After a memory settings rollback, driver checkout `b77270c7a8` ran the
+same archived binaries. Both eight-worker 26.4.1 runs finished with the
+expected final state and activity counters. Each missed five ticks after
+355. Across 5,290 late ticks the mean was 29.96 ms, p95 38.39 ms, p99
+43.68 ms and maximum 90.63 ms. No misses occurred in 1090–1329. The
+first 355 ticks contributed another 32 and 2 misses, respectively.
+
+Both 26.3 attempts failed with `0xC0000005`. Repeated reads of unchanged
+resource files sometimes returned different bytes. Treat these numbers
+as diagnostic only. They do not establish a performance improvement or
+identify the failing component. Rebuild and repeat on the new host.

@@ -5,6 +5,8 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
+[Resume on a new machine](handoff.md) covers resource preparation, replay
+and the next timing runs.
 [26.3 and 26.4.1 release measurements](versions-4b107e5-b1c0943.md) compare
 factory ticks and chunk generation on one, four and eight workers.
 The [late tick investigation](late-ticks-b1c0943.md) locates the 44
