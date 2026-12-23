@@ -12,8 +12,9 @@ factory ticks and chunk generation on one, four and eight workers.
 The [macOS replay and timings](late-ticks-b1c0943.md#macos-follow-up)
 found zero overruns in 5,290 late ticks on 26.4.1. Keep the scheduler
 thresholds. [Between-tick streaming](pump-6bb2205.md) kept all 1,498
-arrivals ready at 80 blocks/s in paired timings. Next, test overload
-with controlled tick budgets and turns before changing queue priorities.
+arrivals ready at 80 blocks/s in paired timings. [Turns under overload](turns-6ada10f.md)
+reproduced 43 missed arrivals per run with either queue ranking. Next,
+measure which stage waits for owner adoption while the server catches up.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
