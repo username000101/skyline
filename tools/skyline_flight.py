@@ -11,7 +11,13 @@ else:
 bench = soak.bench
 
 
-def summarize(row, period, pump="tick"):
+def position(step):
+    """32 columns east, 32 out along +Z and 32 back, then repeat."""
+    cycle, offset = divmod(step, 96)
+    return cycle * 32 + min(32, offset), max(0, min(offset - 32, 96 - offset))
+
+
+def summarize(row, period, pump="tick", stress=None):
     """Count first arrivals separately from ticks spent waiting in a dark column."""
     flight = row.get("flight")
     ticks = row["tick_samples_ns"]
@@ -35,12 +41,29 @@ def summarize(row, period, pump="tick"):
     if period == 0:
         bench.require(not samples, "Control streamed terrain")
         return stats
+    bench.require(bool(flight.get("turns")) == bool(stress), "Unexpected route")
+    if stress:
+        loaded = stress in ("loaded", "ahead")
+        bench.require(flight["pressure"] == loaded and flight["lead"] == (stress == "ahead")
+                      and flight["destination"], "Unexpected stress mode")
+        bench.require(len(flight["z"]) == len(ticks) and len(flight["padding_ns"]) == len(ticks)
+                      and all(0 <= pad <= ticks[i][0] and
+                              (ticks[i][0] >= 52_000_000 if loaded and i % 512 < 256 else pad == 0)
+                              for i, pad in enumerate(flight["padding_ns"])), "Invalid load windows")
     bench.require(len(samples) == len(ticks) and all(
-        x == i // period and 0 <= update <= ticks[i][0] and type(lit) is bool
+        ((x, flight["z"][i]) == position(i // period) if stress else x == i // period)
+        and 0 <= update <= ticks[i][0] and type(lit) is bool
         and 0 <= ahead <= flight["radius"] and min(pending, removed) >= 0
         for i, (x, update, lit, ahead, pending, removed) in enumerate(samples)
     ), "Incomplete flight or invalid route")
     arrivals = samples[period::period]
+    if stress:
+        for label, legs in (("corner", (0, 1)), ("reverse", (2,))):
+            window = [s for i, s in enumerate(arrivals)
+                      if i >= 32 and i // 32 % 3 in legs and i % 32 < 6]
+            stats[label] = (sum(not s[2] for s in window), len(window))
+        stats["unpadded_over"] = sum(t[0] - pad > 50_000_000 for t, pad in
+                                     zip(ticks, flight["padding_ns"], strict=True))
     stats.update(arrivals=len(arrivals), missed=sum(not s[2] for s in arrivals),
                  dark_ticks=sum(not s[2] for s in samples),
                  empty_ahead=sum(s[3] == 0 for s in samples),
@@ -61,9 +84,13 @@ def main():
                        help="Moving view cadence (default server, tick reproduces d0d1a96)")
     pumps.add_argument("--compare-pumps", action="store_true",
                        help="Compare tick-only, server and 1 ms reserve on identical routes")
+    pumps.add_argument("--stress", action="store_true",
+                       help="Turns, alternating 52 ms load and forward ranking with server cadence")
     args = parser.parse_args()
     if not (1 <= args.workers <= 8 and args.period > 0 and args.ticks > 8 * args.period):
         parser.error("Use 1–8 workers and fly beyond the initial view at a positive period")
+    if args.stress and args.ticks <= 65 * args.period:
+        parser.error("Fly at least one step past the reversal")
     exe = bench.build("mobs")
     meta = dict(revision=bench.command("git", "rev-parse", "HEAD"),
                 dirty=bool(bench.command("git", "status", "--porcelain")),
@@ -75,21 +102,30 @@ def main():
     if args.compare_pumps:
         moving = [(args.period, mode) for mode in ("tick", "server", "guarded")]
         runs = [(0, "tick"), *moving] if args.audit else moving + moving[::-1]
-    for i, (period, pump) in enumerate(runs):
+    cases = [(p, pump, None) for p, pump in runs]
+    if args.stress:
+        moving = [(args.period, "server", stress) for stress in ("turns", "loaded", "ahead")]
+        cases = [(0, "tick", None), *moving] if args.audit else moving + moving[::-1]
+    destinations = set()
+    for i, (period, pump, stress) in enumerate(cases):
         ordered = args.audit and not period
         mode = None if ordered else "verify" if args.audit else "adaptive"
         raw = bench.run_once(exe, "mobs", bench.lab.RESOURCES, args.workers,
                              scene="factory", population=6000, ticks=args.ticks, repeats=1,
                              convoy=True, indexed_hits=True, audit=args.audit, ordered=ordered,
                              serial_grid=ordered, serial_pushes=ordered, scheduler=mode,
-                             flight=period, pump=pump)
+                             flight=period, pump=pump, stress=stress)
         report = dict(meta, workers=args.workers, raw=raw)
         label = "control" if not period else pump if args.compare_pumps else "flight"
-        path = args.output / f"{i}-{label}.json"
+        path = args.output / f"{i}-{stress or label}.json"
         path.write_text(json.dumps(report), encoding="utf-8")
         reference = soak.check(raw, args.ticks, 1, args.audit, reference)
-        stats = summarize(raw["repeats_detail"][0], period, pump)
+        row = raw["repeats_detail"][0]
+        stats = summarize(row, period, pump, stress)
+        if stress:
+            destinations.add(row["flight"]["destination"])
         print(path.name, reference[0], stats, flush=True)
+    bench.require(len(destinations) <= 1, "Destination block or light digest diverged")
     bench.require(meta["resources"] == bench.resource_key(bench.lab.RESOURCES)
                   and meta["binary"] == bench.digest(exe), "Inputs changed during flight")
 

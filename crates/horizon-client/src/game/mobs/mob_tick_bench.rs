@@ -796,6 +796,9 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
                 factory.observe(&game, tick)?;
             }
             // Exclude trace hashing, span draining and report allocation.
+            if let Some(f) = &mut flight {
+                f.load(tick, tick_start);
+            }
             let mut sample = [0_u64; TICK_COLUMNS.len()];
             sample[0] = tick_start.elapsed().as_nanos() as u64;
             if convoy {
@@ -847,7 +850,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         let (terrain_masks, terrain_moves) = game.creatures.tick_grid.terrain_stats();
         repeat_rows.push(json!({
             "tick_samples_ns": tick_samples,
-            "flight": flight.map(|f| f.report()),
+            "flight": flight.map(|f| f.report()).transpose()?,
             "final_pushes": pushes,
             "trajectory": trajectory,
             "terrain_masks": terrain_masks,

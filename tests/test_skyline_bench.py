@@ -11,6 +11,23 @@ from tools import skyline_flight
 
 
 class FlightTests(unittest.TestCase):
+    def test_turn_windows_follow_displacement_and_count_only_first_arrivals(self):
+        coords = ([(x, 0) for x in range(33)] + [(32, z) for z in range(1, 33)]
+                  + [(32, z) for z in range(31, -1, -1)] + [(33, 0)])
+        points = [p for p in coords for _ in range(2)]
+        samples = [[x, 100, i // 2 not in (32, 33, 39, 65, 70, 97), 0, 0, 0]
+                   for i, (x, _) in enumerate(points)]
+        flight = dict(ticks_per_chunk=2, radius=6, samples=samples, turns=True, pressure=True,
+                      lead=True, z=[z for _, z in points], destination="abc",
+                      padding_ns=[12_000_000]*len(points), start_delay_ns=[0]*len(points))
+        row = dict(flight=flight, tick_samples_ns=[[52_000_000] + [0]*6]*len(points))
+        stats = skyline_flight.summarize(row, 2, stress="ahead")
+        self.assertEqual((stats["corner"], stats["reverse"]), ((2, 7), (2, 6)))
+        self.assertEqual((stats["missed"], stats["dark_ticks"], stats["unpadded_over"]), (6, 12, 0))
+        flight["z"][130] = 33
+        with self.assertRaisesRegex(ValueError, "route"):
+            skyline_flight.summarize(row, 2, stress="ahead")
+
     def test_idle_updates_do_not_hide_next_tick_lateness(self):
         flight = dict(ticks_per_chunk=1, radius=6, pump="server",
                       samples=[[0, 100, True, 1, 0, 0], [1, 100, True, 1, 0, 0]],

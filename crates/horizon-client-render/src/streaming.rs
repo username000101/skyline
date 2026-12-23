@@ -1206,6 +1206,8 @@ pub struct Streaming {
 /// `Streaming::update` while a world loaded.
 #[derive(Default)]
 struct GenerationScan {
+    #[cfg(feature = "flight-bench")]
+    lead: Option<(i32, i32)>,
     exhausted: bool,
     center: (i32, i32),
     radius: i32,
@@ -1221,6 +1223,16 @@ struct GenerationScan {
     plan_basis: Option<bool>,
 }
 impl GenerationScan {
+    #[cfg(feature = "flight-bench")]
+    fn flight_rank(&self, rank: i64, x: i32, z: i32) -> i64 {
+        let Some((cx, cz)) = self.lead else {
+            return rank;
+        };
+        let dx = i64::from(x) - i64::from(cx);
+        let dz = i64::from(z) - i64::from(cz);
+        rank.min(1 + dx * dx + dz * dz)
+    }
+
     fn same_ranges(&self, ranges: &Ranges<'_>) -> bool {
         self.center == ranges.center
             && self.radius == ranges.radius
@@ -1421,6 +1433,12 @@ impl GenerationScan {
                 // take them from the plan as capacity opens.
                 self.exhausted = false;
                 self.plan_basis = Some(input.decorates);
+            }
+            #[cfg(feature = "flight-bench")]
+            if self.lead.is_some() {
+                for (rank, x, z) in &mut wanted {
+                    *rank = self.flight_rank(*rank, *x, *z);
+                }
             }
             wanted.sort_unstable();
             wanted.dedup();
@@ -2329,9 +2347,23 @@ impl Streaming {
     pub fn save_finished(&self, chunk: Chunk) {
         self.saves.save_finished(chunk);
     }
+    /// Change the hint only on a center change, which already invalidates
+    /// both the generation plan and the pending job ranks. No extra tickets.
+    #[cfg(feature = "flight-bench")]
+    pub fn bench_move_view(&mut self, next: (i32, i32)) {
+        if self.center != next {
+            let (dx, dz) = (next.0 - self.center.0, next.1 - self.center.1);
+            self.generation_scan.lead = Some((next.0 + 3 * dx, next.1 + 3 * dz));
+            self.center = next;
+        }
+    }
+
     /// The order jobs around the player run in, lowest first.
     fn distance(&self, x: i32, z: i32) -> i64 {
-        self.ranges().priority(x, z)
+        let rank = self.ranges().priority(x, z);
+        #[cfg(feature = "flight-bench")]
+        let rank = self.generation_scan.flight_rank(rank, x, z);
+        rank
     }
     /// The 3x3 a light job reads: the finished columns, and for a neighbour
     /// that will not finish (past the area), its decorated proto chunk, as

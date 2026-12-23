@@ -8,6 +8,7 @@ use horizon_client::{
 };
 use serde_json::{Value, json};
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -22,6 +23,13 @@ enum Pump {
 }
 
 pub(super) struct Flight {
+    turns: bool,
+    lead: bool,
+    pressure: bool,
+    position: (i32, i32),
+    direction: (i32, i32),
+    z: Vec<i32>,
+    padding_ns: Vec<u64>,
     terrain: Option<(Streaming, World)>,
     period: usize,
     start_delay_ns: Vec<u64>,
@@ -39,6 +47,16 @@ impl Flight {
             .to_string_lossy()
             .parse::<usize>()
             .map_err(|_| "flight needs ticks per column or 0 for paced control")?;
+        let (turns, pressure, lead) = match std::env::var("MOB_TICK_BENCH_STRESS").as_deref() {
+            Err(std::env::VarError::NotPresent) => (false, false, false),
+            Ok("turns") => (true, false, false),
+            Ok("loaded") => (true, true, false),
+            Ok("ahead") => (true, true, true),
+            _ => return Err("unknown flight stress mode".into()),
+        };
+        if turns && period == 0 {
+            return Err("turns require a moving view".into());
+        }
         let pump = match std::env::var("MOB_TICK_BENCH_PUMP").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("tick") => Pump::Tick,
             Ok("server") => Pump::Server,
@@ -91,6 +109,13 @@ impl Flight {
         };
         let _ = horizon_client::spans::take_raw();
         Ok(Some(Self {
+            turns,
+            lead,
+            pressure,
+            position: (0, 0),
+            direction: (1, 0),
+            z: Vec::with_capacity(config.ticks),
+            padding_ns: Vec::with_capacity(config.ticks),
             terrain,
             period,
             pump,
@@ -107,17 +132,50 @@ impl Flight {
         let Some((stream, world)) = &mut self.terrain else {
             return;
         };
-        let x = (tick / self.period) as i32;
+        // The predictor sees only the last displacement, never the next turn.
+        if tick > 0 && tick.is_multiple_of(self.period) {
+            if self.turns {
+                self.direction = [(1, 0), (0, 1), (0, -1)][((tick / self.period - 1) / 32) % 3];
+            }
+            self.position.0 += self.direction.0;
+            self.position.1 += self.direction.1;
+        }
+        let (x, z) = self.position;
+        self.z.push(z);
         let start = Instant::now();
-        stream.center = (x, 0);
+        if self.lead {
+            stream.bench_move_view(self.position);
+        } else {
+            stream.center = self.position;
+        }
         let (_, evicted) = stream.update(world);
         let removed = evicted.len();
         drop(evicted);
         let ns = start.elapsed().as_nanos() as u64;
-        let lit = |x| world.chunks.get(&(x, 0)).is_some_and(|c| c.lit);
-        let ahead = (1..=RADIUS).take_while(|dx| lit(x + dx)).count();
+        let lit = |d: i32| {
+            world
+                .chunks
+                .get(&(x + d * self.direction.0, z + d * self.direction.1))
+                .is_some_and(|c| c.lit)
+        };
+        let ahead = (1..=RADIUS).take_while(|&d| lit(d)).count();
         self.samples
-            .push((x, ns, lit(x), ahead, stream.pending(), removed));
+            .push((x, ns, lit(0), ahead, stream.pending(), removed));
+    }
+
+    /// Alternate 256-tick bursts with recovery. Keep the owner occupied
+    /// without changing the simulation or advancing the logical clock.
+    pub(super) fn load(&mut self, tick: usize, start: Instant) {
+        if self.pressure && (tick / 256).is_multiple_of(2) {
+            let before = Instant::now();
+            let until = start + Duration::from_millis(52);
+            while Instant::now() < until {
+                std::hint::spin_loop();
+            }
+            self.padding_ns.push(before.elapsed().as_nanos() as u64);
+        } else {
+            self.padding_ns.push(0);
+        }
     }
 
     /// Mirror Game::pump_chunks for one active view. There are no game hooks,
@@ -162,16 +220,55 @@ impl Flight {
         }
     }
 
-    pub(super) fn report(self) -> Value {
+    // Outside the timed interval, settle and compare the same destination disk.
+    fn destination(&mut self) -> Result<Option<String>, String> {
+        if !self.turns {
+            return Ok(None);
+        }
+        let (stream, world) = self.terrain.as_mut().unwrap();
+        let (x, z) = self.position;
+        let start = Instant::now();
+        let mut hash = DefaultHasher::new();
+        let mut ids = [0; 4096];
+        for dx in -RADIUS..=RADIUS {
+            for dz in -RADIUS..=RADIUS {
+                if dx * dx + dz * dz > RADIUS * RADIUS {
+                    continue;
+                }
+                let key = (x + dx, z + dz);
+                while !world.chunks.get(&key).is_some_and(|c| c.lit) {
+                    if start.elapsed() > Duration::from_secs(60) {
+                        return Err(format!("unlit destination {key:?}"));
+                    }
+                    stream.wait(Duration::from_millis(2));
+                    let _ = stream.update(world);
+                }
+                key.hash(&mut hash);
+                for section in &world.chunks[&key].sections {
+                    section.unpack(&mut ids);
+                    ids.hash(&mut hash);
+                    for i in 0..4096 {
+                        section.light.get(i).hash(&mut hash);
+                    }
+                }
+            }
+        }
+        Ok(Some(format!("{:016x}", hash.finish())))
+    }
+
+    pub(super) fn report(mut self) -> Result<Value, String> {
+        let destination = self.destination()?;
         let pump = match self.pump {
             Pump::Tick => "tick",
             Pump::Server => "server",
             Pump::Guarded => "guarded",
         };
-        json!({"ticks_per_chunk": self.period, "radius": RADIUS,
+        Ok(json!({"ticks_per_chunk": self.period, "radius": RADIUS,
+            "turns": self.turns, "pressure": self.pressure, "lead": self.lead,
+            "z": self.z, "padding_ns": self.padding_ns, "destination": destination,
             "pump": pump, "idle_columns": ["calls", "wait_ns", "update_ns", "spill_ns"],
             "idle": self.idle,
             "columns": ["x", "update_ns", "lit", "lit_ahead", "pending", "evicted"],
-            "start_delay_ns": self.start_delay_ns, "samples": self.samples})
+            "start_delay_ns": self.start_delay_ns, "samples": self.samples}))
     }
 }
