@@ -14,10 +14,19 @@ use std::{
 
 const RADIUS: i32 = 6;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Pump {
+    Tick,
+    Server,
+    Guarded,
+}
+
 pub(super) struct Flight {
     terrain: Option<(Streaming, World)>,
     period: usize,
     start_delay_ns: Vec<u64>,
+    pump: Pump,
+    idle: Vec<[u64; 4]>,
     samples: Vec<(i32, u64, bool, usize, usize, usize)>,
 }
 
@@ -30,6 +39,15 @@ impl Flight {
             .to_string_lossy()
             .parse::<usize>()
             .map_err(|_| "flight needs ticks per column or 0 for paced control")?;
+        let pump = match std::env::var("MOB_TICK_BENCH_PUMP").as_deref() {
+            Err(std::env::VarError::NotPresent) | Ok("tick") => Pump::Tick,
+            Ok("server") => Pump::Server,
+            Ok("guarded") => Pump::Guarded,
+            _ => return Err("unknown flight pump".into()),
+        };
+        if period == 0 && pump != Pump::Tick {
+            return Err("a between-tick pump requires a moving view".into());
+        }
         let terrain = if period == 0 {
             None
         } else {
@@ -75,6 +93,8 @@ impl Flight {
         Ok(Some(Self {
             terrain,
             period,
+            pump,
+            idle: Vec::with_capacity(config.ticks),
             start_delay_ns: Vec::with_capacity(config.ticks),
             samples: Vec::with_capacity(config.ticks),
         }))
@@ -100,8 +120,57 @@ impl Flight {
             .push((x, ns, lit(x), ahead, stream.pending(), removed));
     }
 
+    /// Mirror Game::pump_chunks for one active view. There are no game hooks,
+    /// ticket changes or saves in this world. Only the owner accepts results.
+    pub(super) fn pace(&mut self, deadline: Instant) {
+        let mut calls = 0;
+        let mut wait_ns = 0;
+        let mut update_ns = 0;
+        let mut spill_ns = 0;
+        if self.pump != Pump::Tick
+            && let Some((stream, world)) = &mut self.terrain
+        {
+            let guarded = self.pump == Pump::Guarded;
+            let stop = if guarded {
+                deadline - Duration::from_millis(1)
+            } else {
+                deadline
+            };
+            while stream.busy() {
+                let before = Instant::now();
+                if before >= stop {
+                    break;
+                }
+                stream.wait((stop - before).min(Duration::from_millis(5)));
+                let ready = Instant::now();
+                wait_ns += ready.duration_since(before).as_nanos() as u64;
+                if guarded && ready >= stop {
+                    break;
+                }
+                let _ = stream.update(world);
+                let end = Instant::now();
+                calls += 1;
+                update_ns += end.duration_since(ready).as_nanos() as u64;
+                spill_ns = end.saturating_duration_since(deadline).as_nanos() as u64;
+            }
+            // Idle spans must not leak into the following tick's phase totals.
+            let _ = horizon_client::spans::take_raw();
+        }
+        self.idle.push([calls, wait_ns, update_ns, spill_ns]);
+        if let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            std::thread::sleep(left);
+        }
+    }
+
     pub(super) fn report(self) -> Value {
+        let pump = match self.pump {
+            Pump::Tick => "tick",
+            Pump::Server => "server",
+            Pump::Guarded => "guarded",
+        };
         json!({"ticks_per_chunk": self.period, "radius": RADIUS,
+            "pump": pump, "idle_columns": ["calls", "wait_ns", "update_ns", "spill_ns"],
+            "idle": self.idle,
             "columns": ["x", "update_ns", "lit", "lit_ahead", "pending", "evicted"],
             "start_delay_ns": self.start_delay_ns, "samples": self.samples})
     }

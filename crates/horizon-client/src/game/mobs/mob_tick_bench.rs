@@ -827,10 +827,10 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             }
             #[cfg(feature = "mob-turn-profile")]
             turns.push(cursor.sample());
-            if flight.is_some() {
+            if let Some(f) = &mut flight {
                 // Fixed logical deadlines. Never count pacing or skip an overdue tick.
                 let deadline = std::time::Duration::from_millis(50 * (tick as u64 + 1));
-                std::thread::sleep(deadline.saturating_sub(started.elapsed()));
+                f.pace(started + deadline);
             }
         }
         let total = if flight.is_some() {

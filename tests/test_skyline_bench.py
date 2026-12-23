@@ -11,6 +11,21 @@ from tools import skyline_flight
 
 
 class FlightTests(unittest.TestCase):
+    def test_idle_updates_do_not_hide_next_tick_lateness(self):
+        flight = dict(ticks_per_chunk=1, radius=6, pump="server",
+                      samples=[[0, 100, True, 1, 0, 0], [1, 100, True, 1, 0, 0]],
+                      start_delay_ns=[0, 2_000_000],
+                      idle=[[2, 8_000_000, 4_000_000, 2_000_000], [0, 0, 0, 0]])
+        row = dict(flight=flight, tick_samples_ns=[[t, *([0] * 6)] for t in (40_000_000, 49_000_000)])
+        stats = skyline_flight.summarize(row, 1, "server")
+        self.assertEqual((stats["over"], stats["late"], stats["spills"]), (0, 1, 1))
+        self.assertEqual((stats["idle_calls"], stats["idle_update_ns"]), (2, 4_000_000))
+        with self.assertRaisesRegex(ValueError, "mode"):
+            skyline_flight.summarize(row, 1, "guarded")
+        flight["idle"].pop()
+        with self.assertRaisesRegex(ValueError, "between-tick"):
+            skyline_flight.summarize(row, 1, "server")
+
     def test_arrival_counts_once_and_pacing_delay_counts_toward_deadline(self):
         samples = [[0, 100, True, 2, 1, 0], [0, 200, True, 1, 2, 0],
                    [1, 300, False, 0, 4, 1], [1, 400, False, 0, 2, 0],
