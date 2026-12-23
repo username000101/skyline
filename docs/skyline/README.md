@@ -9,9 +9,9 @@ many-core hosts. Keep a working single-worker path.
 and the next timing runs.
 [26.3 and 26.4.1 release measurements](versions-4b107e5-b1c0943.md) compare
 factory ticks and chunk generation on one, four and eight workers.
-The [late tick investigation](late-ticks-b1c0943.md) locates the 44
-overruns in the creature loop. Reproduce the benchmark crashes before
-retuning the scheduler.
+The [macOS replay and timings](late-ticks-b1c0943.md#macos-follow-up)
+found zero overruns in 5,290 late ticks on 26.4.1. Keep the scheduler
+thresholds and use this fixture as a control for chunk streaming tests.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.

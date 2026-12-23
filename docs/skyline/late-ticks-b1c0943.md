@@ -85,3 +85,43 @@ Both 26.3 attempts failed with `0xC0000005`. Repeated reads of unchanged
 resource files sometimes returned different bytes. Treat these numbers
 as diagnostic only. They do not establish a performance improvement or
 identify the failing component. Rebuild and repeat on the new host.
+
+## macOS follow-up
+
+The 44 late misses did not recur. Keep the adaptive scheduler thresholds.
+This closes the investigation for this fixture. The original Windows
+failures remain unexplained. The host changed and the 26.4.1 Rust sources
+and Cargo manifests were unchanged since the release comparison.
+
+| Version | Ticks | Samples | Mean ms | p95 | p99 | Max | Over 50 ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 26.3 | 1–3000 | 6000 | 28.404 | 40.557 | 43.265 | 64.183 | 2 |
+| 26.4.1 | 1–3000 | 6000 | 27.734 | 40.322 | 42.860 | 54.979 | 1 |
+| 26.3 | 356–3000 | 5290 | 26.796 | 29.314 | 36.803 | 64.183 | 2 |
+| 26.4.1 | 356–3000 | 5290 | 26.058 | 29.024 | 36.153 | 40.115 | 0 |
+| 26.3 | 1090–1329 | 480 | 27.127 | 28.569 | 29.253 | 30.250 | 0 |
+| 26.4.1 | 1090–1329 | 480 | 26.456 | 27.817 | 29.226 | 31.337 | 0 |
+
+The windows overlap. On 26.3 ticks 2314 and 2315 missed only in the first
+run. On 26.4.1 tick 209 took 44.445 and 54.979 ms with the same pursuits
+dispatch. The creature loop accounted for 9.476 ms of the 10.534 ms gap.
+Five additional fresh 26.4.1 processes with the same settings truncated
+to 355 ticks took 43.328–44.966 ms on tick 209. Their only miss was
+tick 69 at 50.290 ms in the third process. These 1,775 samples are
+excluded from the table.
+
+### Reproduction on macOS 26.7.5 x86_64
+
+Use the [release procedure](versions-4b107e5-b1c0943.md#reproduction)
+with rustc 1.100.1, separate release builds at `4b107e56a5` and
+`11a10e49e2` and eight adaptive workers. Binary SHA-256 prefixes were
+`db0fd4d0e9e3` and `229fb4e6b51b`. Before timing, compare one 3,000-tick
+26.4.1 ordered run (one worker, serial grid and pushes) with one eight-worker
+`verify` run using `audit=True`. All 3,000 trajectory hashes matched.
+Exclude these runs from timings. Run the four timed processes sequentially
+in 26.3, 26.4.1, 26.4.1, 26.3 order with audit off. Pool the samples by
+version and use `skyline_bench.tick_stats` for nearest-rank percentiles.
+
+Every long run matched the corresponding release's final hash and entity
+count. All recorded 77,163 crossings, 38,736 meetings and 453 blocked moves.
+This benchmark does not include live chunk streaming or a full server tick.
