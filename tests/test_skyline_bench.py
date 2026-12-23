@@ -11,6 +11,15 @@ from tools import skyline_flight
 
 
 class FlightTests(unittest.TestCase):
+    def test_return_compares_only_first_overlapping_writes(self):
+        events = [[0, 0, 1, x, 0] for x in (0, 2, 8)]
+        gen = [0, 0, 0, 0, 0]
+        ref, _ = skyline_flight.return_stats([gen, *events], None)
+        _, stats = skyline_flight.return_stats(
+            [gen, *reversed(events), gen, events[0], [0, 0, 4, 8, 0]], ref)
+        self.assertEqual(stats, dict(regenerated=1, redecorated=1, restored=0, restored_proto=1,
+                                     inversions=1, first_inversion=((2, 0), (0, 0))))
+
     def test_destination_reports_changed_blocks_and_light_and_keeps_digest_gate(self):
         base = ("base", "a", [[1, 2, "stone", "dark"], [2, 2, "air", "sky"]])
         changed = ("worker", "b", [[1, 2, "ore", "dark"], [2, 2, "air", "dark"]])

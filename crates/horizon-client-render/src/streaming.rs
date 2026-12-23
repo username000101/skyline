@@ -29,6 +29,8 @@ pub const IDLE_RELEASE: std::time::Duration = std::time::Duration::from_secs(5);
 /// crash stop (`Streaming::prepare_save`, `Drop`).
 const CRASH_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
+#[cfg(feature = "flight-bench")]
+mod flight_return;
 /// Worker CPU time and job counts by kind, for benchmarks
 /// (`examples/gen_light_bench.rs`). Off unless enabled: a relaxed load per
 /// job then.
@@ -1108,6 +1110,8 @@ pub struct Streaming {
     saving: usize,
     /// Proto chunks checked out to a worker for their light view.
     viewing: FxHashSet<(i32, i32)>,
+    #[cfg(feature = "flight-bench")]
+    flight_return: Option<Box<flight_return::FlightReturn>>,
     /// Vanilla's decoration order around the player, and the centre and
     /// radius it was last ranked for.
     decoration_order: DecorationOrder,
@@ -1891,6 +1895,8 @@ impl Streaming {
             decorating_finals: HashSet::new(),
             saving: 0,
             viewing: Default::default(),
+            #[cfg(feature = "flight-bench")]
+            flight_return: None,
             decoration_order: DecorationOrder::default(),
             order_area: None,
             queue_basis: Default::default(),
@@ -2660,6 +2666,14 @@ impl Streaming {
             match step {
                 PlanStep::Ready(plan) => return plan,
                 PlanStep::Save { chunk, resume } => {
+                    #[cfg(feature = "flight-bench")]
+                    if let Some(history) = self.flight_return.as_mut().filter(|h| h.restore) {
+                        let key = (chunk.x, chunk.z);
+                        history.record(self.center, 2, key);
+                        history.full.insert(key, Arc::new(chunk));
+                        step = self.resume_plan_update(world, resume);
+                        continue;
+                    }
                     self.save_finished(chunk);
                     step = self.resume_plan_update(world, resume);
                 }
@@ -2760,6 +2774,11 @@ impl Streaming {
                         self.protos.insert((x, z), Some(proto));
                         if decorated || !self.decorates {
                             self.decorated.insert((x, z));
+                        }
+                    } else {
+                        #[cfg(feature = "flight-bench")]
+                        if let Some(history) = self.flight_return.as_mut().filter(|h| h.restore) {
+                            history.partial.insert((x, z), (proto, decorated));
                         }
                     }
                 }
@@ -2881,6 +2900,16 @@ impl Streaming {
                     self.decorated.remove(key);
                 }
                 removed = commit_unloads(world, &far);
+                #[cfg(feature = "flight-bench")]
+                if let Some(history) = self.flight_return.as_mut() {
+                    for c in &removed {
+                        let key = (c.x, c.z);
+                        history.record(self.center, 2, key);
+                        if history.restore {
+                            history.full.insert(key, c.clone());
+                        }
+                    }
+                }
                 for key in &far {
                     world.entities_pending.remove(key);
                     self.lit.remove(key);
@@ -2941,6 +2970,21 @@ impl Streaming {
                     self.generation_scan.invalidate();
                     // Those decoration wrote to are saved first (see
                     // `ChunkGenerator::save_protos`), and dropped once back.
+                    #[cfg(feature = "flight-bench")]
+                    if let Some(history) = self.flight_return.as_mut() {
+                        for &key in &far {
+                            if !self.written.contains(&key) {
+                                history.record(self.center, 5, key);
+                                if history.restore
+                                    && let Some(Some(proto)) = self.protos.remove(&key)
+                                {
+                                    history
+                                        .partial
+                                        .insert(key, (proto, self.decorated.contains(&key)));
+                                }
+                            }
+                        }
+                    }
                     let written = drop_unsaved_protos(
                         far,
                         &mut self.written,
@@ -3059,12 +3103,6 @@ impl Streaming {
         // overlap (see `DecorationOrder`).
         let workers = self.workers;
         if self.decorates && self.order_area != Some((self.center, self.radius)) {
-            let (decorated, chunks) = (&self.decorated, &world.chunks);
-            // The render distance is the server view distance in singleplayer.
-            self.decoration_order
-                .reassign(self.center, self.radius, |x, z| {
-                    decorated.contains(&(x, z)) || chunks.contains_key(&(x, z))
-                });
             self.order_area = Some((self.center, self.radius));
             let ranges = Ranges {
                 center: self.center,
@@ -3075,6 +3113,25 @@ impl Streaming {
                 forced_cover: self.forced_cover.as_ref().filter(|_| self.cover_current),
                 band: self.band.as_ref(),
             };
+            let stable = false;
+            #[cfg(feature = "flight-bench")]
+            let stable = if let Some(history) = self.flight_return.as_mut() {
+                history.prune(self.center);
+                history.stable
+            } else {
+                stable
+            };
+            if stable {
+                #[cfg(feature = "flight-bench")]
+                flight_return::rank_view(&mut self.decoration_order, &ranges);
+            } else {
+                let (decorated, chunks) = (&self.decorated, &world.chunks);
+                // The render distance is the server view distance in singleplayer.
+                self.decoration_order
+                    .reassign(self.center, self.radius, |x, z| {
+                        decorated.contains(&(x, z)) || chunks.contains_key(&(x, z))
+                    });
+            }
             retain_decoration_order(&mut self.decoration_order, &ranges, &self.protos);
         }
         if self.decorates && self.decorating < workers * 2 * scale && !self.protos.is_empty() {
@@ -3186,6 +3243,10 @@ impl Streaming {
                             .flatten()
                             .expect("present proto")
                     }));
+                    #[cfg(feature = "flight-bench")]
+                    if let Some(history) = self.flight_return.as_mut() {
+                        history.record(self.center, 1, (x, z));
+                    }
                     self.decorating += 1;
                     self.decorating_finals
                         .extend(finals.iter().map(|(i, _)| keys[*i]));
@@ -3444,6 +3505,13 @@ impl Streaming {
         if let Some(wanted) = self.generation_scan.candidates(input, capacity) {
             for (_, x, z) in wanted {
                 self.generating.insert((x, z));
+                #[cfg(feature = "flight-bench")]
+                if let Some(history) = self.flight_return.as_mut()
+                    && let Some(done) = history.load(self.center, (x, z))
+                {
+                    self.shared.done.send(done);
+                    continue;
+                }
                 self.submit(Some((x, z)), 0, Job::Generate(x, z));
             }
         }

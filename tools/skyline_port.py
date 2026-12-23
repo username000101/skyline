@@ -35,8 +35,9 @@ AREAS = {
                "slot identity, damage and RNG order"),
     "worldgen": ("ChunkGenerator NoiseBasedChunkGenerator RandomState DensityFunctions LevelTicks",
                  "crates/horizon-world/src/worldgen.rs crates/horizon-world/src/worldgen/* "
-                 "crates/horizon-client-render/src/streaming.rs vanillagen.rs vanillagen/*",
-                 "seeded chunks, scheduled ticks, redstone, flight stress and terrain owner replay"),
+                 "crates/horizon-client-render/src/streaming.rs crates/horizon-client-render/src/streaming/flight_return.rs "
+                 "vanillagen.rs vanillagen/*",
+                 "seeded chunks, scheduled ticks, redstone, flight reversal, decoration order and restored terrain"),
     "storage": ("SerializableChunkData ChunkStatus ChunkAccess PalettedContainer DataFixers",
                 "save.rs save/* crates/horizon-chunk-codec/src/* crates/horizon-world/src/datafix/* "
                 "crates/horizon-core/src/paletted.rs crates/horizon-client-render/src/chunk.rs",

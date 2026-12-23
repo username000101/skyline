@@ -91,6 +91,18 @@ impl Flight {
                 game.pack.context.clone(),
                 horizon_threads::jobs::pool().threads(),
             );
+            if turns {
+                let mode =
+                    std::env::var("MOB_TICK_BENCH_RETURN").unwrap_or_else(|_| "discard".into());
+                let (restore, stable) = match mode.as_str() {
+                    "discard" => (false, false),
+                    "restore" => (true, false),
+                    "rank" => (false, true),
+                    "both" => (true, true),
+                    _ => return Err("unknown return experiment".into()),
+                };
+                stream.bench_return(restore, stable);
+            }
             stream.mesh = false;
             stream.center = (0, 0);
             stream.radius = RADIUS;
@@ -330,13 +342,18 @@ impl Flight {
             .map(|t| t.0.bench_mailbox_times());
         let mut columns = Vec::new();
         let destination = self.destination(&mut columns)?;
+        let trace = self
+            .terrain
+            .as_mut()
+            .filter(|_| self.turns)
+            .map(|t| t.0.bench_return_trace());
         let pump = match self.pump {
             Pump::Tick => "tick",
             Pump::Server => "server",
             Pump::Guarded => "guarded",
         };
         Ok(json!({"ticks_per_chunk": self.period, "radius": RADIUS,
-            "destination_columns": columns, "coordinator": coordinator, "mailbox": mailbox,
+            "return_trace":trace, "destination_columns": columns, "coordinator": coordinator, "mailbox": mailbox,
             "mailbox_stages": ["proto","decorated","finished","light_view","lit","other"],
             "turns": self.turns, "pressure": self.pressure, "lead": self.lead,
             "z": self.z, "padding_ns": self.padding_ns, "destination": destination,

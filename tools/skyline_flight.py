@@ -36,6 +36,39 @@ def pipeline_stats(flight, background):
     return result
 
 
+def return_stats(events, reference):
+    """Compare only overlapping first decoration jobs common to both routes."""
+    generated, decorated, counts = set(), {}, [0] * 6
+    repeats = redecorated = 0
+    for _, _, op, x, z in events:
+        key = x, z
+        counts[op] += 1
+        if op == 0:
+            repeats += key in generated
+            generated.add(key)
+        elif op == 1:
+            redecorated += key in decorated
+            decorated.setdefault(key, len(decorated))
+    bench.require(generated and decorated, "Missing return trace")
+    if reference is None:
+        reference = decorated
+    inversions = 0
+    first = None
+    for (x, z), index in decorated.items():
+        before = reference.get((x, z))
+        if before is None:
+            continue
+        for dx in range(-2, 3):
+            for dz in range(-2, 3):
+                key = x + dx, z + dz
+                if decorated.get(key, index) > index and reference.get(key, before) < before:
+                    inversions += 1
+                    if first is None:
+                        first = ((x, z), key)
+    return reference, dict(regenerated=repeats, redecorated=redecorated, restored=counts[3],
+                           restored_proto=counts[4], inversions=inversions, first_inversion=first)
+
+
 def check_destinations(destinations):
     """Retain the full digest gate and locate block and light changes independently."""
     if not destinations:
@@ -133,7 +166,11 @@ def main():
                        help="Turns, alternating 52 ms load and forward ranking with server cadence")
     pumps.add_argument("--pipeline", action="store_true",
                        help="Compare server and independent terrain owner with and without overload")
+    parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both"),
+                        default="discard", help="Reuse evicted terrain and/or keep first decoration ranks")
     args = parser.parse_args()
+    if args.return_mode != "discard" and not (args.pipeline or args.stress):
+        parser.error("Return experiments need --pipeline or --stress")
     if not (1 <= args.workers <= 8 and args.period > 0 and args.ticks > 8 * args.period):
         parser.error("Use 1–8 workers and fly beyond the initial view at a positive period")
     if (args.stress or args.pipeline) and args.ticks <= 65 * args.period:
@@ -156,6 +193,7 @@ def main():
         moving = [(args.period, "server", stress) for stress in modes]
         cases = [(0, "tick", None), *moving] if args.audit else moving + moving[::-1]
     destinations = []
+    decoration_reference = None
     for i, (period, pump, stress) in enumerate(cases):
         ordered = args.audit and not period
         mode = None if ordered else "verify" if args.audit else "adaptive"
@@ -163,8 +201,8 @@ def main():
                              scene="factory", population=6000, ticks=args.ticks, repeats=1,
                              convoy=True, indexed_hits=True, audit=args.audit, ordered=ordered,
                              serial_grid=ordered, serial_pushes=ordered, scheduler=mode,
-                             flight=period, pump=pump, stress=stress)
-        report = dict(meta, workers=args.workers, raw=raw)
+                             flight=period, pump=pump, stress=stress, return_mode=args.return_mode)
+        report = dict(meta, workers=args.workers, return_mode=args.return_mode, raw=raw)
         label = "control" if not period else pump if args.compare_pumps else "flight"
         path = args.output / f"{i}-{stress or label}.json"
         path.write_text(json.dumps(report), encoding="utf-8")
@@ -172,6 +210,8 @@ def main():
         row = raw["repeats_detail"][0]
         stats = summarize(row, period, pump, stress)
         if stress:
+            decoration_reference, stats["return"] = return_stats(
+                row["flight"]["return_trace"], decoration_reference)
             destinations.append((path.name, row["flight"]["destination"],
                                  row["flight"]["destination_columns"]))
             if args.pipeline:
