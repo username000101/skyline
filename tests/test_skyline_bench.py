@@ -17,6 +17,15 @@ class FlightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "return leg"):
             skyline_flight.outbound_ticks(257, 4)
 
+    def test_fringe_accepts_independent_swaps_only_and_requires_complete_coverage(self):
+        gen = [0, 0, 0, 0, 0]
+        a, b, c = [[0, 0, 1, x, 0] for x in (0, 2, 8)]
+        ref, _ = skyline_flight.return_stats([gen, a, b, c], None)
+        skyline_flight.return_stats([gen, c, a, b], ref, strict=True)
+        for events in ([gen, b, a, c], [gen, a, b], [gen, a, b, c, a], [gen, gen, a, b, c]):
+            with self.assertRaisesRegex(ValueError, "Fringe diverged"):
+                skyline_flight.return_stats(events, ref, strict=True)
+
     def test_return_compares_only_first_overlapping_writes(self):
         events = [[0, 0, 1, x, 0] for x in (0, 2, 8)]
         gen = [0, 0, 0, 0, 0]

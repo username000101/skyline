@@ -27,6 +27,8 @@ enum Pump {
 
 pub(super) struct Flight {
     turns: bool,
+    drain: bool,
+    drain_stats: [u64; 3],
     lead: bool,
     pressure: bool,
     position: (i32, i32),
@@ -72,6 +74,7 @@ impl Flight {
         if period == 0 && pump != Pump::Tick {
             return Err("a between-tick pump requires a moving view".into());
         }
+        let mut drain = false;
         let mut terrain = if period == 0 {
             None
         } else {
@@ -98,10 +101,11 @@ impl Flight {
                     "discard" => (false, false),
                     "restore" => (true, false),
                     "rank" => (false, true),
-                    "both" => (true, true),
+                    "both" | "fringe" | "drain" => (true, true),
                     _ => return Err("unknown return experiment".into()),
                 };
-                stream.bench_return(restore, stable);
+                drain = mode == "drain";
+                stream.bench_return(restore, stable, drain || mode == "fringe");
             }
             stream.mesh = false;
             stream.center = (0, 0);
@@ -138,6 +142,8 @@ impl Flight {
         let _ = horizon_client::spans::take_raw();
         Ok(Some(Self {
             turns,
+            drain,
+            drain_stats: [0; 3],
             lead,
             pressure,
             position: (0, 0),
@@ -192,11 +198,9 @@ impl Flight {
         if self.lead {
             stream.bench_move_view(self.position);
         } else {
-            stream.center = self.position;
+            stream.bench_request(self.position);
         }
-        let (_, evicted) = stream.update(world);
-        let removed = evicted.len();
-        drop(evicted);
+        let removed = stream.bench_update(world);
         let ns = start.elapsed().as_nanos() as u64;
         let lit = |d: i32| {
             world
@@ -212,6 +216,33 @@ impl Flight {
     /// Alternate 256-tick bursts with recovery. Keep the owner occupied
     /// without changing the simulation or advancing the logical clock.
     pub(super) fn load(&mut self, tick: usize, start: Instant) {
+        // Include all service time in tick work, before the artificial load.
+        if self.drain
+            && let Some((stream, world)) = &mut self.terrain
+            && stream.has_done()
+        {
+            let begin = Instant::now();
+            let limit = (begin + Duration::from_millis(2)).min(start + Duration::from_millis(49));
+            while Instant::now() < limit {
+                if !stream.has_done() {
+                    if !stream.busy() {
+                        break;
+                    }
+                    stream.wait(
+                        limit
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_micros(150)),
+                    );
+                    continue;
+                }
+                let removed = stream.bench_update(world);
+                self.samples.last_mut().unwrap().5 += removed;
+                self.drain_stats[0] += 1;
+            }
+            let ns = begin.elapsed().as_nanos() as u64;
+            self.drain_stats[1] += ns;
+            self.drain_stats[2] = self.drain_stats[2].max(ns);
+        }
         if self.pressure && (tick / 256).is_multiple_of(2) {
             let before = Instant::now();
             let until = start + Duration::from_millis(52);
@@ -240,7 +271,7 @@ impl Flight {
             } else {
                 deadline
             };
-            while stream.busy() {
+            while stream.busy() || stream.bench_pending_views() {
                 let before = Instant::now();
                 if before >= stop {
                     break;
@@ -251,7 +282,7 @@ impl Flight {
                 if guarded && ready >= stop {
                     break;
                 }
-                let _ = stream.update(world);
+                let _ = stream.bench_update(world);
                 let end = Instant::now();
                 calls += 1;
                 update_ns += end.duration_since(ready).as_nanos() as u64;
@@ -277,8 +308,9 @@ impl Flight {
         // Drain outside the timed interval. A column lit before its neighbours
         // finish can still change while later columns are being waited on.
         loop {
-            let _ = stream.update(world);
+            let _ = stream.bench_update(world);
             if !stream.busy()
+                && !stream.bench_pending_views()
                 && !stream.has_done()
                 && (-RADIUS..=RADIUS).all(|dx| {
                     (-RADIUS..=RADIUS).all(|dz| {
@@ -329,7 +361,7 @@ impl Flight {
     pub(super) fn report(mut self) -> Result<Value, String> {
         let coordinator = if let Some(owner) = self.pipeline.take() {
             let (mut terrain, stats) = owner.finish()?;
-            terrain.0.center = self.position;
+            terrain.0.bench_request(self.position);
             self.terrain = Some(*terrain);
             Some(stats)
         } else {
@@ -342,6 +374,7 @@ impl Flight {
             .map(|t| t.0.bench_mailbox_times());
         let mut columns = Vec::new();
         let destination = self.destination(&mut columns)?;
+        let stats = self.terrain.as_ref().and_then(|t| t.0.bench_return_stats());
         let trace = self
             .terrain
             .as_mut()
@@ -353,7 +386,7 @@ impl Flight {
             Pump::Guarded => "guarded",
         };
         Ok(json!({"ticks_per_chunk": self.period, "radius": RADIUS,
-            "return_trace":trace, "destination_columns": columns, "coordinator": coordinator, "mailbox": mailbox,
+            "return_stats":stats,"drain_stats":self.drain_stats,"return_trace":trace, "destination_columns": columns, "coordinator": coordinator, "mailbox": mailbox,
             "mailbox_stages": ["proto","decorated","finished","light_view","lit","other"],
             "turns": self.turns, "pressure": self.pressure, "lead": self.lead,
             "z": self.z, "padding_ns": self.padding_ns, "destination": destination,

@@ -13,17 +13,65 @@ pub(super) struct FlightReturn {
     pub(super) restore: bool,
     pub(super) full: FxHashMap<Key, Arc<Chunk>>,
     pub(super) partial: FxHashMap<Key, (Proto, bool)>,
+    ordered: bool,
+    route: VecDeque<Key>,
+    leaving: Vec<Key>,
+    pending_peak: usize,
+    held: usize,
+    views: usize,
+    // full count, partial count, full bytes, partial bytes at largest sample
+    peak: [usize; 4],
     // Each event records the view centre, operation, and column.
     events: Vec<[i32; 5]>,
 }
 
 impl Streaming {
-    pub fn bench_return(&mut self, restore: bool, stable: bool) {
+    pub fn bench_return(&mut self, restore: bool, stable: bool, ordered: bool) {
         self.flight_return = Some(Box::new(FlightReturn {
             restore,
             stable,
+            ordered,
             ..Default::default()
         }));
+    }
+
+    pub fn bench_request(&mut self, next: Key) {
+        if let Some(h) = self.flight_return.as_mut().filter(|h| h.ordered) {
+            if h.route.back().copied().unwrap_or(self.center) != next {
+                h.route.push_back(next);
+                h.pending_peak = h.pending_peak.max(h.route.len());
+            }
+        } else {
+            self.center = next;
+        }
+    }
+
+    pub fn bench_pending_views(&self) -> bool {
+        self.flight_return
+            .as_ref()
+            .is_some_and(|h| !h.route.is_empty())
+    }
+
+    pub fn bench_return_stats(&self) -> Option<([usize; 4], usize, usize)> {
+        self.flight_return
+            .as_ref()
+            .map(|h| (h.peak, h.pending_peak, h.held))
+    }
+
+    pub fn bench_update(&mut self, world: &mut World) -> usize {
+        if let Some(h) = self.flight_return.as_mut()
+            && let Some(&next) = h.route.front()
+        {
+            // Advance at most one centre per scheduling pass. Completed jobs
+            // stay marked through finalization. Never wait here on a worker.
+            if h.ready(self.center, next, self.radius, |key| {
+                self.decorated.contains(key) || world.chunks.contains_key(key)
+            }) {
+                self.center = h.route.pop_front().unwrap();
+            }
+        }
+        let (_, removed) = self.update(world);
+        removed.len()
     }
 
     pub fn bench_return_trace(&mut self) -> Vec<[i32; 5]> {
@@ -39,8 +87,46 @@ impl FlightReturn {
         self.events.push([center.0, center.1, op, key.0, key.1]);
     }
 
+    fn ready(
+        &mut self,
+        center: Key,
+        next: Key,
+        radius: i32,
+        complete: impl Fn(&Key) -> bool,
+    ) -> bool {
+        if self.leaving.is_empty() {
+            let r = radius + 2;
+            for x in center.0 - r..=center.0 + r {
+                for z in center.1 - r..=center.1 + r {
+                    let key = (x, z);
+                    if eligible(center, key, radius) && !eligible(next, key, radius) {
+                        self.leaving.push(key);
+                    }
+                }
+            }
+        }
+        self.leaving.retain(|k| !complete(k));
+        self.held += usize::from(!self.leaving.is_empty());
+        self.leaving.is_empty()
+    }
+
+    pub(super) fn sample(&mut self, bytes: impl Fn(&Proto) -> usize) {
+        self.views += 1;
+        if !self.views.is_multiple_of(8) {
+            return;
+        }
+        let full = self.full.values().map(|c| c.heap_bytes()).sum::<usize>();
+        let partial = self.partial.values().map(|(p, _)| bytes(p)).sum::<usize>();
+        if full + partial > self.peak[2] + self.peak[3] {
+            self.peak = [self.full.len(), self.partial.len(), full, partial];
+        }
+    }
+
     pub(super) fn prune(&mut self, center: Key) {
-        let near = |&(x, z): &Key| x.abs_diff(center.0) <= REACH && z.abs_diff(center.1) <= REACH;
+        let near = |&(x, z): &Key| {
+            let (dx, dz) = (x.abs_diff(center.0), z.abs_diff(center.1));
+            dx.max(dz) <= REACH && (!self.ordered || dx + dz <= 48)
+        };
         self.full.retain(|k, _| near(k));
         self.partial.retain(|k, _| near(k));
     }
@@ -61,6 +147,15 @@ impl FlightReturn {
         self.record(center, 0, key);
         None
     }
+}
+
+// The flight fixture has one circular view, no extra or forced tickets.
+// A full column needs every neighbour in its 3x3 square decorated.
+fn eligible(center: Key, key: Key, radius: i32) -> bool {
+    let dx = (key.0 - center.0).abs();
+    let dz = (key.1 - center.1).abs();
+    dx * dx + dz * dz <= (radius + 2).pow(2)
+        || (dx - 1).max(0).pow(2) + (dz - 1).max(0).pow(2) <= (radius + 1).pow(2)
 }
 
 // Rank on first eligibility, even when a worker has not delivered the proto.
@@ -92,6 +187,28 @@ pub(super) fn rank_view(order: &mut DecorationOrder, ranges: &Ranges<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unfinished_departing_neighbours_hold_the_view() {
+        let mut h = FlightReturn::default();
+        assert!(!h.ready((0, 0), (1, 0), 6, |&k| k != (-8, 1)));
+        assert!(h.ready((0, 0), (1, 0), 6, |&k| k != (-7, 1)));
+        assert!(!h.ready((1, 0), (0, 0), 6, |&k| k != (9, 0)));
+    }
+
+    #[test]
+    fn trim_corners_but_keep_the_return_halo() {
+        let mut h = FlightReturn {
+            ordered: true,
+            ..Default::default()
+        };
+        for k in [(10, 38), (32, 32)] {
+            h.partial.insert(k, (Box::new(()), true));
+        }
+        h.prune((0, 0));
+        assert!(h.load((0, 0), (10, 38)).is_some());
+        assert!(h.load((0, 0), (32, 32)).is_none());
+    }
 
     #[test]
     fn return_keeps_blocks_and_partial_neighbour_writes_but_relights() {

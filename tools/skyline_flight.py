@@ -36,7 +36,7 @@ def pipeline_stats(flight, background):
     return result
 
 
-def return_stats(events, reference):
+def return_stats(events, reference, *, strict=False):
     """Compare only overlapping first decoration jobs common to both routes."""
     generated, decorated, counts = set(), {}, [0] * 6
     repeats = redecorated = 0
@@ -65,6 +65,11 @@ def return_stats(events, reference):
                     inversions += 1
                     if first is None:
                         first = ((x, z), key)
+    if strict:
+        bench.require(not (inversions or repeats or redecorated) and decorated.keys() == reference.keys(),
+                      f"Fringe diverged: {inversions} inversions, {first=}, "
+                      f"{len(reference.keys() ^ decorated.keys())} different centres, "
+                      f"{repeats} repeat requests, {redecorated} repeat decorations")
     return reference, dict(regenerated=repeats, redecorated=redecorated, restored=counts[3],
                            restored_proto=counts[4], inversions=inversions, first_inversion=first)
 
@@ -176,8 +181,8 @@ def main():
                        help="Compare server and independent terrain owner with and without overload")
     pumps.add_argument("--outbound-of", type=Path,
                        help="Replay a return report to first arrival with a background owner")
-    parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both"),
-                        default="discard", help="Reuse evicted terrain and/or keep first decoration ranks")
+    parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both", "fringe", "drain"),
+                        default="discard", help="fringe holds departing jobs, drain also services the queue after simulation")
     args = parser.parse_args()
     if args.return_mode != "discard" and not (args.pipeline or args.stress):
         parser.error("Return experiments need --pipeline or --stress")
@@ -218,6 +223,7 @@ def main():
     if args.outbound_of:
         cases = [(args.period, "server", "background")]
     decoration_reference = None
+    traces = []
     for i, (period, pump, stress) in enumerate(cases):
         ordered = args.audit and not period
         mode = None if ordered else "verify" if args.audit else "adaptive"
@@ -239,12 +245,19 @@ def main():
         if stress:
             decoration_reference, stats["return"] = return_stats(
                 row["flight"]["return_trace"], decoration_reference)
+            traces.append(row["flight"]["return_trace"])
+            (full, partial, full_bytes, partial_bytes), backlog, held = row["flight"]["return_stats"]
+            stats.update(history_columns=[full, partial], sampled_bytes=full_bytes + partial_bytes,
+                         max_pending_views=backlog, held_passes=held, drain=row["flight"]["drain_stats"])
             destinations.append((path.name, row["flight"]["destination"],
                                  row["flight"]["destination_columns"]))
             if args.pipeline:
                 stats.update(pipeline_stats(row["flight"], stress in ("background", "pipeline")))
         print(path.name, reference[0], stats, flush=True)
     check_destinations(destinations)
+    if args.return_mode in ("fringe", "drain"):
+        for events in traces:
+            return_stats(events, decoration_reference, strict=True)
     bench.require(meta["resources"] == bench.resource_key(bench.lab.RESOURCES)
                   and meta["binary"] == bench.digest(exe), "Inputs changed during flight")
 

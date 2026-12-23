@@ -16,6 +16,7 @@ type Columns = HashMap<Pos, Arc<Chunk>>;
 #[derive(Default)]
 struct Exchange {
     next: Pos,
+    moves: Vec<Pos>,
     stop: bool,
     ready: Arc<Columns>,
     pending: usize,
@@ -51,26 +52,28 @@ impl Pipeline {
         let exchange = state.clone();
         let worker = horizon_guest_stack::spawn("flight-terrain".into(), move || {
             let (stream, world) = &mut *terrain;
+            let mut last = stream.center;
             loop {
                 let next = {
-                    let request = exchange.lock().unwrap();
+                    let mut request = exchange.lock().unwrap();
+                    for pos in request.moves.drain(..) {
+                        stream.bench_request(pos);
+                    }
                     if request.stop {
                         break;
                     }
                     request.next
                 };
-                if stream.center == next {
-                    if !stream.busy() && !stream.has_done() {
+                if last == next {
+                    if !stream.busy() && !stream.has_done() && !stream.bench_pending_views() {
                         thread::park();
                         continue;
                     }
                     stream.wait(Duration::from_millis(1));
                 }
                 let start = Instant::now();
-                stream.center = next;
-                let (_, removed) = stream.update(world);
-                let evicted = removed.len();
-                drop(removed);
+                last = next;
+                let evicted = stream.bench_update(world);
                 let _ = horizon_client::spans::take_raw();
                 let ready = snapshot(world, next);
                 let pending = stream.pending();
@@ -100,6 +103,9 @@ impl Pipeline {
     pub(super) fn request(&self, center: Pos) -> (Arc<Columns>, usize, usize) {
         let mut view = self.state.lock().unwrap();
         let moved = view.next != center;
+        if moved {
+            view.moves.push(center);
+        }
         view.next = center;
         let result = (
             view.ready.clone(),

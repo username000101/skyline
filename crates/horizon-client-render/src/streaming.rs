@@ -3117,6 +3117,7 @@ impl Streaming {
             #[cfg(feature = "flight-bench")]
             let stable = if let Some(history) = self.flight_return.as_mut() {
                 history.prune(self.center);
+                history.sample(|p| (self.proto_bytes)(p).0.into_iter().sum());
                 history.stable
             } else {
                 stable
