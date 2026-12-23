@@ -11,6 +11,51 @@ else:
 bench = soak.bench
 
 
+def pipeline_stats(flight, background):
+    """Measure completion-to-receipt latency separately from job execution."""
+    stages = ["proto", "decorated", "finished", "light_view", "lit", "other"]
+    times = flight.get("mailbox")
+    bench.require(flight.get("mailbox_stages") == stages and times and len(times) == len(stages),
+                  "Missing mailbox measurements")
+    owner = flight.get("coordinator")
+    bench.require(bool(owner) == background, "Unexpected terrain owner")
+    result = {}
+    if background:
+        bench.require(len(owner) == 2 and all(type(n) is int and n > 0 for n in owner)
+                      and not any(any(s) for s in flight["idle"]), "Invalid coordinator activity")
+        result.update(coordinator_calls=owner[0], coordinator_ns=owner[1])
+    for stage, (count, total, peak, slow) in zip(stages, times, strict=True):
+        bench.require(all(type(n) is int and n >= 0 for n in (count, total, peak, slow))
+                      and slow <= count and peak <= total <= peak * count
+                      and slow * 25_000_000 <= total, "Invalid mailbox samples")
+        if count:
+            result[stage] = dict(count=count, mean_us=round(total / count / 1000, 2),
+                                 peak_ns=peak, over_25ms=slow)
+    bench.require(all(k in result for k in ("proto", "decorated", "finished", "lit")),
+                  "Missing generation stages")
+    return result
+
+
+def check_destinations(destinations):
+    """Retain the full digest gate and locate block and light changes independently."""
+    if not destinations:
+        return
+    first, digest, columns = destinations[0]
+    reference = {(x, z): (blocks, light) for x, z, blocks, light in columns}
+    failures = []
+    for name, actual, rows in destinations[1:]:
+        current = {(x, z): (blocks, light) for x, z, blocks, light in rows}
+        if actual == digest and current == reference:
+            continue
+        changes = []
+        for i, label in enumerate(("blocks", "light")):
+            changed = [key for key in sorted(reference.keys() | current.keys())
+                       if key not in reference or key not in current or reference[key][i] != current[key][i]]
+            changes.append(f"{label} {len(changed)} {changed[:4]}")
+        failures.append(f"{name} vs {first} {', '.join(changes)}")
+    bench.require(not failures, "Destination block or light digest diverged\n" + "\n".join(failures))
+
+
 def position(step):
     """32 columns east, 32 out along +Z and 32 back, then repeat."""
     cycle, offset = divmod(step, 96)
@@ -43,7 +88,7 @@ def summarize(row, period, pump="tick", stress=None):
         return stats
     bench.require(bool(flight.get("turns")) == bool(stress), "Unexpected route")
     if stress:
-        loaded = stress in ("loaded", "ahead")
+        loaded = stress in ("loaded", "ahead", "pipeline")
         bench.require(flight["pressure"] == loaded and flight["lead"] == (stress == "ahead")
                       and flight["destination"], "Unexpected stress mode")
         bench.require(len(flight["z"]) == len(ticks) and len(flight["padding_ns"]) == len(ticks)
@@ -86,10 +131,12 @@ def main():
                        help="Compare tick-only, server and 1 ms reserve on identical routes")
     pumps.add_argument("--stress", action="store_true",
                        help="Turns, alternating 52 ms load and forward ranking with server cadence")
+    pumps.add_argument("--pipeline", action="store_true",
+                       help="Compare server and independent terrain owner with and without overload")
     args = parser.parse_args()
     if not (1 <= args.workers <= 8 and args.period > 0 and args.ticks > 8 * args.period):
         parser.error("Use 1–8 workers and fly beyond the initial view at a positive period")
-    if args.stress and args.ticks <= 65 * args.period:
+    if (args.stress or args.pipeline) and args.ticks <= 65 * args.period:
         parser.error("Fly at least one step past the reversal")
     exe = bench.build("mobs")
     meta = dict(revision=bench.command("git", "rev-parse", "HEAD"),
@@ -103,10 +150,12 @@ def main():
         moving = [(args.period, mode) for mode in ("tick", "server", "guarded")]
         runs = [(0, "tick"), *moving] if args.audit else moving + moving[::-1]
     cases = [(p, pump, None) for p, pump in runs]
-    if args.stress:
-        moving = [(args.period, "server", stress) for stress in ("turns", "loaded", "ahead")]
+    if args.stress or args.pipeline:
+        modes = ("turns", "background", "loaded", "pipeline") if args.pipeline else (
+            "turns", "loaded", "ahead")
+        moving = [(args.period, "server", stress) for stress in modes]
         cases = [(0, "tick", None), *moving] if args.audit else moving + moving[::-1]
-    destinations = set()
+    destinations = []
     for i, (period, pump, stress) in enumerate(cases):
         ordered = args.audit and not period
         mode = None if ordered else "verify" if args.audit else "adaptive"
@@ -123,9 +172,12 @@ def main():
         row = raw["repeats_detail"][0]
         stats = summarize(row, period, pump, stress)
         if stress:
-            destinations.add(row["flight"]["destination"])
+            destinations.append((path.name, row["flight"]["destination"],
+                                 row["flight"]["destination_columns"]))
+            if args.pipeline:
+                stats.update(pipeline_stats(row["flight"], stress in ("background", "pipeline")))
         print(path.name, reference[0], stats, flush=True)
-    bench.require(len(destinations) <= 1, "Destination block or light digest diverged")
+    check_destinations(destinations)
     bench.require(meta["resources"] == bench.resource_key(bench.lab.RESOURCES)
                   and meta["binary"] == bench.digest(exe), "Inputs changed during flight")
 

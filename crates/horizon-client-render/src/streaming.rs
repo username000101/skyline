@@ -791,10 +791,55 @@ impl DecorationWait<'_> {
 struct Mailbox {
     done: Mutex<VecDeque<Done>>,
     arrived: Condvar,
+    #[cfg(feature = "flight-bench")]
+    timing: std::sync::OnceLock<Mutex<FlightTiming>>,
+}
+
+// Access in FIFO order under the mailbox lock. Keep the samples bounded
+// and leave the normal game's message layout and locking unchanged.
+#[cfg(feature = "flight-bench")]
+#[derive(Default)]
+struct FlightTiming {
+    stamps: VecDeque<(usize, std::time::Instant)>,
+    // Per stage: count, cumulative ns, max ns, count waiting at least 25 ms.
+    totals: [[u64; 4]; 6],
+}
+
+#[cfg(feature = "flight-bench")]
+impl FlightTiming {
+    fn push(&mut self, done: &Done) {
+        let stage = match done {
+            Done::Proto(..) => 0,
+            Done::Decorated(..) => 1,
+            Done::Generated(..) => 2,
+            Done::LightView(..) => 3,
+            Done::Lit(..) => 4,
+            _ => 5,
+        };
+        self.stamps.push_back((stage, std::time::Instant::now()));
+    }
+
+    fn collect(&mut self, n: usize) {
+        let now = std::time::Instant::now();
+        for (stage, sent) in self.stamps.drain(..n) {
+            let ns = now.duration_since(sent).as_nanos() as u64;
+            let t = &mut self.totals[stage];
+            t[0] += 1;
+            t[1] += ns;
+            t[2] = t[2].max(ns);
+            t[3] += u64::from(ns >= 25_000_000);
+        }
+    }
 }
 impl Mailbox {
     fn send(&self, done: Done) {
-        self.done.lock().unwrap().push_back(done);
+        let mut queue = self.done.lock().unwrap();
+        #[cfg(feature = "flight-bench")]
+        if let Some(timing) = self.timing.get() {
+            timing.lock().unwrap().push(&done);
+        }
+        queue.push_back(done);
+        drop(queue);
         self.arrived.notify_one();
     }
     fn try_lock(&self) -> Option<MutexGuard<'_, VecDeque<Done>>> {
@@ -807,9 +852,9 @@ impl Mailbox {
     /// Every finished job, or none while a worker is sending.
     #[cfg_attr(not(test), allow(dead_code))]
     fn take(&self) -> VecDeque<Done> {
-        self.try_lock()
-            .map(|mut done| std::mem::take(&mut *done))
-            .unwrap_or_default()
+        let mut batch = VecDeque::new();
+        self.take_into(&mut batch);
+        batch
     }
     /// Swap every finished job into `dst`, reusing both queues' heap buffers across frames.
     fn take_into(&self, dst: &mut VecDeque<Done>) {
@@ -818,10 +863,22 @@ impl Mailbox {
             && !done.is_empty()
         {
             std::mem::swap(&mut *done, dst);
+            #[cfg(feature = "flight-bench")]
+            if let Some(timing) = self.timing.get() {
+                timing.lock().unwrap().collect(dst.len());
+            }
         }
     }
     fn try_recv(&self) -> Option<Done> {
-        self.try_lock()?.pop_front()
+        self.pop(&mut *self.try_lock()?)
+    }
+    fn pop(&self, queue: &mut VecDeque<Done>) -> Option<Done> {
+        let done = queue.pop_front()?;
+        #[cfg(feature = "flight-bench")]
+        if let Some(timing) = self.timing.get() {
+            timing.lock().unwrap().collect(1);
+        }
+        Some(done)
     }
     fn has_pending(&self) -> bool {
         !self.done.lock().unwrap().is_empty()
@@ -832,7 +889,7 @@ impl Mailbox {
             .arrived
             .wait_timeout_while(done, timeout, |done| done.is_empty())
             .unwrap();
-        done.pop_front()
+        self.pop(&mut done)
     }
 }
 /// [`Streaming::proto_census`].
@@ -1740,6 +1797,22 @@ fn proto_sections(
 }
 
 impl Streaming {
+    /// Begin sampling after the initial view settles, or take the elapsed
+    /// interval. Pending messages stay paired with their completion times.
+    #[cfg(feature = "flight-bench")]
+    pub fn bench_mailbox_times(&self) -> [[u64; 4]; 6] {
+        let mailbox = &self.shared.done;
+        let queue = mailbox.done.lock().unwrap();
+        let times = mailbox.timing.get_or_init(|| {
+            let mut times = FlightTiming::default();
+            for done in queue.iter() {
+                times.push(done);
+            }
+            Mutex::new(times)
+        });
+        std::mem::take(&mut times.lock().unwrap().totals)
+    }
+
     pub fn new<G: ChunkGenerator>(
         generator: Arc<G>,
         context: Arc<WorkerContext>,
@@ -6253,6 +6326,24 @@ mod tests {
         assert_eq!(bytes, 960);
         assert_eq!(pending.len(), 1);
         assert!(pending.contains(&(2, 0, 0)));
+    }
+
+    #[cfg(feature = "flight-bench")]
+    #[test]
+    fn flight_wait_counts_follow_single_and_batch_receipts() {
+        let mailbox = Mailbox::default();
+        mailbox.timing.get_or_init(Default::default);
+        mailbox.send(Done::Proto(0, 0, Box::new(()), false));
+        mailbox.send(Done::Lit(0, 0, Vec::new(), 1));
+        mailbox.send(Done::Lit(0, 0, Vec::new(), 2));
+        assert!(matches!(
+            mailbox.recv_timeout(std::time::Duration::ZERO),
+            Some(Done::Proto(..))
+        ));
+        assert_eq!(mailbox.take().len(), 2);
+        assert!(mailbox.try_recv().is_none());
+        let counts = mailbox.timing.get().unwrap().lock().unwrap().totals;
+        assert_eq!(counts.map(|stage| stage[0]), [1, 0, 0, 0, 2, 0]);
     }
 
     /// The frame never waits for a worker: while one holds the mailbox, the

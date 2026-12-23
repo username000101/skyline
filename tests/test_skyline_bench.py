@@ -11,6 +11,28 @@ from tools import skyline_flight
 
 
 class FlightTests(unittest.TestCase):
+    def test_destination_reports_changed_blocks_and_light_and_keeps_digest_gate(self):
+        base = ("base", "a", [[1, 2, "stone", "dark"], [2, 2, "air", "sky"]])
+        changed = ("worker", "b", [[1, 2, "ore", "dark"], [2, 2, "air", "dark"]])
+        with self.assertRaisesRegex(ValueError, r"blocks 1 .*1, 2.*light 1 .*2, 2"):
+            skyline_flight.check_destinations([base, changed])
+        with self.assertRaisesRegex(ValueError, "digest diverged"):
+            skyline_flight.check_destinations([base, ("worker", "b", base[2])])
+
+    def test_pipeline_separates_worker_completion_wait_from_tick_pump(self):
+        stage = [1, 1200, 1200, 0]
+        flight = dict(mailbox_stages=["proto", "decorated", "finished", "light_view", "lit", "other"],
+                      mailbox=[stage, [2, 60_000_000, 50_000_000, 1], stage, [0]*4, stage, [0]*4],
+                      coordinator=[8, 9000], idle=[[0]*4])
+        stats = skyline_flight.pipeline_stats(flight, True)
+        self.assertEqual(stats["decorated"], dict(count=2, mean_us=30_000, peak_ns=50_000_000,
+                                                  over_25ms=1))
+        with self.assertRaisesRegex(ValueError, "owner"):
+            skyline_flight.pipeline_stats(flight, False)
+        flight["idle"][0][0] = 1
+        with self.assertRaisesRegex(ValueError, "activity"):
+            skyline_flight.pipeline_stats(flight, True)
+
     def test_turn_windows_follow_displacement_and_count_only_first_arrivals(self):
         coords = ([(x, 0) for x in range(33)] + [(32, z) for z in range(1, 33)]
                   + [(32, z) for z in range(31, -1, -1)] + [(33, 0)])

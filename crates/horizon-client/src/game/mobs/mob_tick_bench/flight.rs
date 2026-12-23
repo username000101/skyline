@@ -15,6 +15,9 @@ use std::{
 
 const RADIUS: i32 = 6;
 
+#[path = "pipeline.rs"]
+mod pipeline;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Pump {
     Tick,
@@ -31,6 +34,7 @@ pub(super) struct Flight {
     z: Vec<i32>,
     padding_ns: Vec<u64>,
     terrain: Option<(Streaming, World)>,
+    pipeline: Option<pipeline::Pipeline>,
     period: usize,
     start_delay_ns: Vec<u64>,
     pump: Pump,
@@ -47,10 +51,12 @@ impl Flight {
             .to_string_lossy()
             .parse::<usize>()
             .map_err(|_| "flight needs ticks per column or 0 for paced control")?;
-        let (turns, pressure, lead) = match std::env::var("MOB_TICK_BENCH_STRESS").as_deref() {
+        let stress = std::env::var("MOB_TICK_BENCH_STRESS");
+        let (turns, pressure, lead) = match stress.as_deref() {
             Err(std::env::VarError::NotPresent) => (false, false, false),
             Ok("turns") => (true, false, false),
-            Ok("loaded") => (true, true, false),
+            Ok("loaded" | "pipeline") => (true, true, false),
+            Ok("background") => (true, false, false),
             Ok("ahead") => (true, true, true),
             _ => return Err("unknown flight stress mode".into()),
         };
@@ -66,7 +72,7 @@ impl Flight {
         if period == 0 && pump != Pump::Tick {
             return Err("a between-tick pump requires a moving view".into());
         }
-        let terrain = if period == 0 {
+        let mut terrain = if period == 0 {
             None
         } else {
             let generator = VanillaTerrain::new(
@@ -105,7 +111,17 @@ impl Flight {
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
+            if turns {
+                stream.bench_mailbox_times();
+            }
             Some((stream, world))
+        };
+        let pipeline = if matches!(stress.as_deref(), Ok("pipeline" | "background")) {
+            Some(pipeline::Pipeline::start(Box::new(
+                terrain.take().unwrap(),
+            ))?)
+        } else {
+            None
         };
         let _ = horizon_client::spans::take_raw();
         Ok(Some(Self {
@@ -117,6 +133,7 @@ impl Flight {
             z: Vec::with_capacity(config.ticks),
             padding_ns: Vec::with_capacity(config.ticks),
             terrain,
+            pipeline,
             period,
             pump,
             idle: Vec::with_capacity(config.ticks),
@@ -129,9 +146,9 @@ impl Flight {
         let target = Duration::from_millis(tick as u64 * 50);
         self.start_delay_ns
             .push(elapsed.saturating_sub(target).as_nanos() as u64);
-        let Some((stream, world)) = &mut self.terrain else {
+        if self.period == 0 {
             return;
-        };
+        }
         // The predictor sees only the last displacement, never the next turn.
         if tick > 0 && tick.is_multiple_of(self.period) {
             if self.turns {
@@ -143,6 +160,23 @@ impl Flight {
         let (x, z) = self.position;
         self.z.push(z);
         let start = Instant::now();
+        if let Some(owner) = &self.pipeline {
+            let (columns, pending, removed) = owner.request(self.position);
+            let lit = |d: i32| {
+                columns.contains_key(&(x + d * self.direction.0, z + d * self.direction.1))
+            };
+            let ahead = (1..=RADIUS).take_while(|&d| lit(d)).count();
+            self.samples.push((
+                x,
+                start.elapsed().as_nanos() as u64,
+                lit(0),
+                ahead,
+                pending,
+                removed,
+            ));
+            return;
+        }
+        let (stream, world) = self.terrain.as_mut().unwrap();
         if self.lead {
             stream.bench_move_view(self.position);
         } else {
@@ -221,13 +255,33 @@ impl Flight {
     }
 
     // Outside the timed interval, settle and compare the same destination disk.
-    fn destination(&mut self) -> Result<Option<String>, String> {
+    fn destination(&mut self, columns: &mut Vec<Value>) -> Result<Option<String>, String> {
         if !self.turns {
             return Ok(None);
         }
         let (stream, world) = self.terrain.as_mut().unwrap();
         let (x, z) = self.position;
         let start = Instant::now();
+        // Drain outside the timed interval. A column lit before its neighbours
+        // finish can still change while later columns are being waited on.
+        loop {
+            let _ = stream.update(world);
+            if !stream.busy()
+                && !stream.has_done()
+                && (-RADIUS..=RADIUS).all(|dx| {
+                    (-RADIUS..=RADIUS).all(|dz| {
+                        dx * dx + dz * dz > RADIUS * RADIUS
+                            || world.chunks.get(&(x + dx, z + dz)).is_some_and(|c| c.lit)
+                    })
+                })
+            {
+                break;
+            }
+            if start.elapsed() > Duration::from_secs(60) {
+                return Err(format!("destination ({x}, {z}) did not settle in 60s"));
+            }
+            stream.wait(Duration::from_millis(2));
+        }
         let mut hash = DefaultHasher::new();
         let mut ids = [0; 4096];
         for dx in -RADIUS..=RADIUS {
@@ -236,34 +290,54 @@ impl Flight {
                     continue;
                 }
                 let key = (x + dx, z + dz);
-                while !world.chunks.get(&key).is_some_and(|c| c.lit) {
-                    if start.elapsed() > Duration::from_secs(60) {
-                        return Err(format!("unlit destination {key:?}"));
-                    }
-                    stream.wait(Duration::from_millis(2));
-                    let _ = stream.update(world);
-                }
+                let mut blocks = DefaultHasher::new();
+                let mut light = DefaultHasher::new();
                 key.hash(&mut hash);
                 for section in &world.chunks[&key].sections {
                     section.unpack(&mut ids);
                     ids.hash(&mut hash);
+                    ids.hash(&mut blocks);
                     for i in 0..4096 {
-                        section.light.get(i).hash(&mut hash);
+                        let value = section.light.get(i);
+                        value.hash(&mut hash);
+                        value.hash(&mut light);
                     }
                 }
+                columns.push(json!([
+                    key.0,
+                    key.1,
+                    format!("{:016x}", blocks.finish()),
+                    format!("{:016x}", light.finish())
+                ]));
             }
         }
         Ok(Some(format!("{:016x}", hash.finish())))
     }
 
     pub(super) fn report(mut self) -> Result<Value, String> {
-        let destination = self.destination()?;
+        let coordinator = if let Some(owner) = self.pipeline.take() {
+            let (mut terrain, stats) = owner.finish()?;
+            terrain.0.center = self.position;
+            self.terrain = Some(*terrain);
+            Some(stats)
+        } else {
+            None
+        };
+        let mailbox = self
+            .terrain
+            .as_ref()
+            .filter(|_| self.turns)
+            .map(|t| t.0.bench_mailbox_times());
+        let mut columns = Vec::new();
+        let destination = self.destination(&mut columns)?;
         let pump = match self.pump {
             Pump::Tick => "tick",
             Pump::Server => "server",
             Pump::Guarded => "guarded",
         };
         Ok(json!({"ticks_per_chunk": self.period, "radius": RADIUS,
+            "destination_columns": columns, "coordinator": coordinator, "mailbox": mailbox,
+            "mailbox_stages": ["proto","decorated","finished","light_view","lit","other"],
             "turns": self.turns, "pressure": self.pressure, "lead": self.lead,
             "z": self.z, "padding_ns": self.padding_ns, "destination": destination,
             "pump": pump, "idle_columns": ["calls", "wait_ns", "update_ns", "spill_ns"],

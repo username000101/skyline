@@ -108,7 +108,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
         if flight is not None:
             env["MOB_TICK_BENCH_FLIGHT"] = str(flight)
         if stress is not None:
-            require(suite == "mobs" and flight and stress in ("turns", "loaded", "ahead"),
+            require(suite == "mobs" and flight and stress in
+                    ("turns", "loaded", "ahead", "background", "pipeline"),
                     "Flight stress requires a moving view")
             env["MOB_TICK_BENCH_STRESS"] = stress
         if pump != "tick":
