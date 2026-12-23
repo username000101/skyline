@@ -150,6 +150,14 @@ def summarize(row, period, pump="tick", stress=None):
     return stats
 
 
+def outbound_ticks(ticks, period):
+    """Stop the same number of ticks into the first visit to this return column."""
+    step, phase = divmod(ticks - 1, period)
+    offset = step % 96
+    bench.require(64 < offset < 96, "Report must end on a return leg")
+    return (step - 2 * (offset - 64)) * period + phase + 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -166,6 +174,8 @@ def main():
                        help="Turns, alternating 52 ms load and forward ranking with server cadence")
     pumps.add_argument("--pipeline", action="store_true",
                        help="Compare server and independent terrain owner with and without overload")
+    pumps.add_argument("--outbound-of", type=Path,
+                       help="Replay a return report to first arrival with a background owner")
     parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both"),
                         default="discard", help="Reuse evicted terrain and/or keep first decoration ranks")
     args = parser.parse_args()
@@ -179,6 +189,19 @@ def main():
     meta = dict(revision=bench.command("git", "rev-parse", "HEAD"),
                 dirty=bool(bench.command("git", "status", "--porcelain")),
                 binary=bench.digest(exe), resources=bench.resource_key(bench.lab.RESOURCES))
+    destinations = []
+    if args.outbound_of:
+        saved = json.loads(args.outbound_of.read_text(encoding="utf-8"))
+        bench.require(all(saved[k] == meta[k] for k in ("binary", "resources")),
+                      "Replay requires the same binary and resources")
+        prior = saved["raw"]
+        view = prior["repeats_detail"][0]["flight"]
+        bench.require(view["turns"] and view["destination"], "Expected a moving return report")
+        args.period = view["ticks_per_chunk"]
+        args.ticks = outbound_ticks(prior["ticks_per_repeat"], args.period)
+        args.workers = saved["workers"]
+        args.return_mode = saved["return_mode"]
+        destinations.append((args.outbound_of.name, view["destination"], view["destination_columns"]))
     args.output.mkdir(parents=True, exist_ok=False)
     reference = None
     periods = [0, args.period] if args.audit else [0, args.period, args.period, 0]
@@ -192,7 +215,8 @@ def main():
             "turns", "loaded", "ahead")
         moving = [(args.period, "server", stress) for stress in modes]
         cases = [(0, "tick", None), *moving] if args.audit else moving + moving[::-1]
-    destinations = []
+    if args.outbound_of:
+        cases = [(args.period, "server", "background")]
     decoration_reference = None
     for i, (period, pump, stress) in enumerate(cases):
         ordered = args.audit and not period
@@ -206,6 +230,9 @@ def main():
         label = "control" if not period else pump if args.compare_pumps else "flight"
         path = args.output / f"{i}-{stress or label}.json"
         path.write_text(json.dumps(report), encoding="utf-8")
+        if args.outbound_of:
+            bench.require(raw["seed"] == prior["seed"] and raw["repeat_seeds"] == prior["repeat_seeds"],
+                          "Replay seed changed")
         reference = soak.check(raw, args.ticks, 1, args.audit, reference)
         row = raw["repeats_detail"][0]
         stats = summarize(row, period, pump, stress)

@@ -11,6 +11,12 @@ from tools import skyline_flight
 
 
 class FlightTests(unittest.TestCase):
+    def test_outbound_matches_same_column_and_tick_phase_after_multiple_turns(self):
+        self.assertEqual(skyline_flight.outbound_ticks(300, 4), 220)
+        self.assertEqual(skyline_flight.outbound_ticks(2997, 4), 2893)
+        with self.assertRaisesRegex(ValueError, "return leg"):
+            skyline_flight.outbound_ticks(257, 4)
+
     def test_return_compares_only_first_overlapping_writes(self):
         events = [[0, 0, 1, x, 0] for x in (0, 2, 8)]
         gen = [0, 0, 0, 0, 0]
