@@ -184,6 +184,8 @@ def main():
     parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both", "fringe", "drain"),
                         default="discard", help="fringe holds departing jobs, drain also services the queue after simulation")
     args = parser.parse_args()
+    if args.stress and args.return_mode in ("fringe", "drain"):
+        parser.error("Use --pipeline for ordered departures. The --stress predictor moves the view directly.")
     if args.return_mode != "discard" and not (args.pipeline or args.stress):
         parser.error("Return experiments need --pipeline or --stress")
     if not (1 <= args.workers <= 8 and args.period > 0 and args.ticks > 8 * args.period):
