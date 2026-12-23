@@ -94,7 +94,8 @@ def isolated(root, workers):
 def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, scene="flat",
              serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None,
              indexed_hits=False, scheduler=None, ticks=80, repeats=5, audit=False, ordered=False,
-             convoy=False, pairs=None, serial_pushes=False, legacy_nav=False, nav_only=None):
+             convoy=False, pairs=None, serial_pushes=False, legacy_nav=False, nav_only=None,
+             flight=None):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -104,6 +105,8 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
             env["MOB_TICK_BENCH_AUDIT"] = "1"
         if convoy:
             env["MOB_TICK_BENCH_CONVOY"] = "1"
+        if flight is not None:
+            env["MOB_TICK_BENCH_FLIGHT"] = str(flight)
         if serial_pushes:
             env["MOB_TICK_BENCH_SERIAL_PUSHES"] = "1"
         if nav_only:

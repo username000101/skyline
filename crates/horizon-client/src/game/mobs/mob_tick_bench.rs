@@ -154,6 +154,8 @@ const PROBES: usize = CONTACT_ROWS * 3;
 
 #[path = "mob_tick_bench/factory.rs"]
 mod factory;
+#[path = "mob_tick_bench/flight.rs"]
+mod flight;
 
 fn contact_row(i: usize) -> (i32, i32) {
     ((i as i32 % 6 - 3) * 16, -56 + (i as i32 / 6) * 6)
@@ -766,6 +768,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         let mut nav_reused = Vec::with_capacity(config.ticks);
         #[cfg(feature = "mob-turn-profile")]
         let mut details = Vec::with_capacity(config.ticks);
+        let mut flight = flight::Flight::from_env(&game, config)?;
         let mut tick_samples = Vec::with_capacity(config.ticks);
         let mut pushes = Vec::with_capacity(config.ticks);
         let started = Instant::now();
@@ -773,6 +776,9 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             #[cfg(feature = "mob-turn-profile")]
             horizon_client::mobs::turn_profile::detail::begin();
             let tick_start = Instant::now();
+            if let Some(f) = &mut flight {
+                f.advance(tick, tick_start.duration_since(started));
+            }
             if convoy {
                 traffic.drive(&mut game, tick);
             }
@@ -821,8 +827,17 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
             }
             #[cfg(feature = "mob-turn-profile")]
             turns.push(cursor.sample());
+            if flight.is_some() {
+                // Fixed logical deadlines. Never count pacing or skip an overdue tick.
+                let deadline = std::time::Duration::from_millis(50 * (tick as u64 + 1));
+                std::thread::sleep(deadline.saturating_sub(started.elapsed()));
+            }
         }
-        let total = started.elapsed().as_secs_f64() * 1e9 / config.ticks as f64;
+        let total = if flight.is_some() {
+            tick_samples.iter().map(|s| s[0] as f64).sum::<f64>() / config.ticks as f64
+        } else {
+            started.elapsed().as_secs_f64() * 1e9 / config.ticks as f64
+        };
         let (hash, entities) = state_digest(&game);
         match &expected {
             None => expected = Some((hash.clone(), entities)),
@@ -832,6 +847,7 @@ fn run_fixture(config: &BenchConfig, auditing: bool, legacy: bool) -> Result<Ben
         let (terrain_masks, terrain_moves) = game.creatures.tick_grid.terrain_stats();
         repeat_rows.push(json!({
             "tick_samples_ns": tick_samples,
+            "flight": flight.map(|f| f.report()),
             "final_pushes": pushes,
             "trajectory": trajectory,
             "terrain_masks": terrain_masks,

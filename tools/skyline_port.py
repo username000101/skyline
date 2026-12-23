@@ -47,7 +47,7 @@ AREAS = {
     "instrumentation": ("", "game/mobs/mob_tick_bench.rs game/mobs/mob_tick_bench/* "
                         "crates/horizon-client/examples/mob_tick_bench.rs "
                         "crates/horizon-world/examples/chunkgen_bench.rs tools/skyline_bench.py "
-                        "tools/skyline_soak.py", "verify benchmark inputs and comparability"),
+                        "tools/skyline_soak.py tools/skyline_flight.py", "verify benchmark inputs and comparability"),
 }
 
 

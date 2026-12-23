@@ -17,7 +17,7 @@ release. Each row describes what to recheck after a port.
 | World generation | Retain generated terrain, seed and decoration order across worker counts. | Compare terrain and decoration snapshots before timing. Exercise scheduled ticks and redstone. |
 | Storage | Preserve quart samples and the target of biome-only retrogen. Distinguish resolved block palettes from noise biomes. | Check upgrades on copies, reopen, compare ready columns and continue unfinished decoration. |
 | Network | Preserve negotiated chunk layout across dimensions, including block-resolution biome updates. | Check packet and palette parity, then join an official server and count loaded chunks. |
-| Instrumentation | Keep isolated seeded fixtures, serial controls and per-tick hashes. The 64-slot sweep experiment stays benchmark-only. | [Runner](benchmarks.md), [sweeps](sweeps-db5eac0.md), compare identical inputs and build settings |
+| Instrumentation | Keep isolated seeded fixtures, serial controls and per-tick hashes. The 64-slot sweep experiment stays benchmark-only. | [Runner](benchmarks.md), [sweeps](sweeps-db5eac0.md), [paced flight](../../tools/skyline_flight.py) with generation and light, compare identical inputs and build settings |
 
 The [26.4.1 measurements](versions-4b107e5-b1c0943.md) supersede earlier
 timings for new work. The [26.3 navigation comparison](nav-3d3b9a0.md) recorded 148 over-budget

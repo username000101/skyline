@@ -7,6 +7,23 @@ import unittest
 
 from tools import skyline_bench as bench
 from tools import skyline_soak
+from tools import skyline_flight
+
+
+class FlightTests(unittest.TestCase):
+    def test_arrival_counts_once_and_pacing_delay_counts_toward_deadline(self):
+        samples = [[0, 100, True, 2, 1, 0], [0, 200, True, 1, 2, 0],
+                   [1, 300, False, 0, 4, 1], [1, 400, False, 0, 2, 0],
+                   [2, 200, True, 1, 1, 1]]
+        flight = dict(ticks_per_chunk=2, radius=6, samples=samples,
+                      start_delay_ns=[0, 10_000_000, 10_000_001, 0, 0])
+        row = dict(flight=flight, tick_samples_ns=[[40_000_000] + [0]*6]*5)
+        result = skyline_flight.summarize(row, 2)
+        self.assertEqual((result["arrivals"], result["missed"], result["dark_ticks"]), (2, 1, 2))
+        self.assertEqual((result["over"], result["late"]), (0, 1))
+        samples[2][0] = 0
+        with self.assertRaisesRegex(ValueError, "route"):
+            skyline_flight.summarize(row, 2)
 
 
 class SoakTests(unittest.TestCase):
