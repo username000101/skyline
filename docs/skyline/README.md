@@ -13,8 +13,11 @@ The [macOS replay and timings](late-ticks-b1c0943.md#macos-follow-up)
 found zero overruns in 5,290 late ticks on 26.4.1. Keep the scheduler
 thresholds. [Between-tick streaming](pump-6bb2205.md) kept all 1,498
 arrivals ready at 80 blocks/s in paired timings. [Turns under overload](turns-6ada10f.md)
-reproduced 43 missed arrivals per run with either queue ranking. Next,
-measure which stage waits for owner adoption while the server catches up.
+reproduced 43 missed arrivals per run with either queue ranking. The
+[background terrain experiment](pipeline-eda05a7.md) removed all 43 misses
+but failed terrain equality after a short reversal. Keep it benchmark-only.
+Next trace decoration order and regeneration on the 300-tick return trip,
+then repeat both the short and 3,000-tick checks.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
