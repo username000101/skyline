@@ -17,8 +17,11 @@ reproduced 43 missed arrivals per run with either queue ranking. The
 [background terrain experiment](pipeline-eda05a7.md) removed all 43 misses
 but failed terrain equality after a short reversal. Keep it benchmark-only.
 [Return replays](return-b1f6124.md) matched both first visits after keeping
-evicted terrain and the first decoration ranks. Next verify the moving fringe,
-measure memory and recover server cadence under overload before integration.
+evicted terrain and the first decoration ranks. [Ordered departures](fringe-a3afda8.md)
+kept overlapping jobs in order and reduced sampled cache data. Tick-end
+service recovered the timed server arrivals but exceeded its soft budget.
+Next profile long updates, bound batch and queue growth, then test persistent
+worlds before considering live integration.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
