@@ -16,8 +16,9 @@ arrivals ready at 80 blocks/s in paired timings. [Turns under overload](turns-6a
 reproduced 43 missed arrivals per run with either queue ranking. The
 [background terrain experiment](pipeline-eda05a7.md) removed all 43 misses
 but failed terrain equality after a short reversal. Keep it benchmark-only.
-Next trace decoration order and regeneration on the 300-tick return trip,
-then repeat both the short and 3,000-tick checks.
+[Return replays](return-b1f6124.md) matched both first visits after keeping
+evicted terrain and the first decoration ranks. Next verify the moving fringe,
+measure memory and recover server cadence under overload before integration.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
