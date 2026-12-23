@@ -1,5 +1,10 @@
 # Paced factory and flight
 
+This historical fixture only updated once per tick. The server already
+processes completed jobs between ticks. See the [cadence comparison](pump-6bb2205.md)
+before interpreting misses. With the current driver, append `--pump tick`
+to each command below to reproduce this historical cadence.
+
 At `d0d1a96d01` on macOS 26.7.5 x86_64, 26.4.1 sustained the 20 TPS
 schedule for most ticks even when the moving view ran ahead of the light
 pipeline. At 80 blocks/s both timed runs missed the same 193 of 749

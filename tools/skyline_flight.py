@@ -56,8 +56,11 @@ def main():
     parser.add_argument("--ticks", type=int, default=3000)
     parser.add_argument("--period", type=int, default=4, help="Ticks per 16 blocks")
     parser.add_argument("--audit", action="store_true", help="Compare ordered and verifying trajectories")
-    parser.add_argument("--compare-pumps", action="store_true",
-                        help="Compare tick-only, server and 1 ms reserve on identical routes")
+    pumps = parser.add_mutually_exclusive_group()
+    pumps.add_argument("--pump", choices=("tick", "server", "guarded"), default="server",
+                       help="Moving view cadence (default server, tick reproduces d0d1a96)")
+    pumps.add_argument("--compare-pumps", action="store_true",
+                       help="Compare tick-only, server and 1 ms reserve on identical routes")
     args = parser.parse_args()
     if not (1 <= args.workers <= 8 and args.period > 0 and args.ticks > 8 * args.period):
         parser.error("Use 1–8 workers and fly beyond the initial view at a positive period")
@@ -68,7 +71,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     reference = None
     periods = [0, args.period] if args.audit else [0, args.period, args.period, 0]
-    runs = [(p, "tick") for p in periods]
+    runs = [(p, args.pump if p else "tick") for p in periods]
     if args.compare_pumps:
         moving = [(args.period, mode) for mode in ("tick", "server", "guarded")]
         runs = [(0, "tick"), *moving] if args.audit else moving + moving[::-1]
