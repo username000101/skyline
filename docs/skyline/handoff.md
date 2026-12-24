@@ -25,10 +25,13 @@ The [26.4.1 measurements](worldgen-ebf8d7b.md) cover seeded terrain and
 decoration on 1, 4 and 8 workers plus isolated client flights at 16, 32,
 64 and 128 chunks with distant terrain off and at 2048.
 
-1. Reproduce the 128-chunk return with full and reduced detail. Split
-   client update time into near streaming, far tile work and upload
-   processing. Record per-tick durations and mesh job times separately.
-   Keep the immediate return and add a settled return as a separate case.
+1. Resume at the [LOD comparison](lod-e2d5cc6.md). Both detail modes
+   showed expensive boundary replans. The first leaf optimization reduced
+   sample queue time, but outward p95 and endpoint chunk counts need
+   attention. Split plan construction, residency, selection and neighbour
+   invalidation. Compare identical ready sets and measure time to settle.
+   Keep the immediate return as a separate case. Per-tick durations and
+   mesh job times still need separate instrumentation.
 2. In the generator, distinguish deferred structure waits from useful
    neighbouring builds before tuning the helper budget. Compare snapshots
    and whole-batch time using the commands in the measurement report.

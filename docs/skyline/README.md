@@ -6,7 +6,8 @@ and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
 **World generation and distant terrain.** The [generator and client profiles](worldgen-ebf8d7b.md)
-cover structure contention and view expansion. The
+cover structure contention and view expansion. The [LOD comparison](lod-e2d5cc6.md)
+tracks planning costs at chunk crossings. The
 [development checkpoint](handoff.md#development-checkpoint) lists the
 next measurements and where to resume streaming and simulation work. [Fresh checkout](handoff.md#fresh-checkout)
 covers resource preparation.
