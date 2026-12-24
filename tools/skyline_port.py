@@ -38,7 +38,7 @@ AREAS = {
                  "crates/horizon-client-render/src/streaming.rs crates/horizon-client-render/src/streaming/flight_return.rs "
                  "crates/horizon-client-render/src/lod.rs crates/horizon-client-render/src/lod/* "
                  "vanillagen.rs vanillagen/*",
-                 "seeded chunks, scheduled ticks, redstone, flight reversal, fringe order, retained memory, capped receipts and owner latency"),
+                 "seeded chunks, scheduled ticks, redstone, flight reversal, fringe order, retained memory, capped receipts, owner latency, LOD coverage and sample priority"),
     "storage": ("SerializableChunkData ChunkStatus ChunkAccess PalettedContainer DataFixers",
                 "save.rs save/* game/mobs/mob_tick_bench/flight.rs crates/horizon-chunk-codec/src/* crates/horizon-world/src/datafix/* "
                 "crates/horizon-core/src/paletted.rs crates/horizon-client-render/src/chunk.rs",

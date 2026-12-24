@@ -61,6 +61,13 @@ class ImpactTests(unittest.TestCase):
         areas = skyline_port.impact(diff, {"classes": {}})
         self.assertEqual(set(areas), {"terrain", "bodies", "navigation", "network", "worldgen"})
 
+    def test_view_changes_flag_the_lod_and_profiling_paths(self):
+        lod = "crates/horizon-client-render/src/lod.rs"
+        trace = "crates/horizon-perf-format/examples/view_trace.rs"
+        areas = skyline_port.impact(no_changes(), {"classes": {}}, [lod, trace])
+        self.assertEqual(areas["worldgen"]["touched"], [lod])
+        self.assertEqual(areas["instrumentation"]["touched"], [trace])
+
     def test_rust_only_changes_select_checks_outside_the_client_crate(self):
         paths = ["crates/horizon-world/src/worldgen/generator.rs",
                  "crates/horizon-client/src/mobs/nav/routes.rs",

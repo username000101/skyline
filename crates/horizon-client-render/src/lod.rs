@@ -2340,6 +2340,16 @@ impl Plan {
             nodes: FxHashSet::default(),
             split: FxHashSet::default(),
         };
+        // Adjacent views have similar footprints. Avoid repeated growth while
+        // rebuilding the tree, but don't carry a large view into a shrink.
+        if previous.near == result.near && previous.roots.first().is_some_and(|k| k.level == level)
+        {
+            visit.nodes.reserve(previous.nodes.len());
+            visit.split.reserve(previous.split.len());
+            for (keys, old) in result.by_level.iter_mut().zip(&previous.by_level) {
+                keys.reserve(old.len());
+            }
+        }
         for z in (camera[1] - range).div_euclid(size)..=(camera[1] + range).div_euclid(size) {
             for x in (camera[0] - range).div_euclid(size)..=(camera[0] + range).div_euclid(size) {
                 let key = TileKey { x, z, level };
@@ -2359,6 +2369,10 @@ impl Plan {
         }
         if state.nodes.insert(key) {
             self.by_level[key.level as usize].push(key);
+        }
+        // Level zero is always a leaf. It dominates wide render distances.
+        if key.level == 0 {
+            return;
         }
         // Keep distant cells small on screen; finest tiles retain individual
         // blocks. Reduced keeps them twice as large (a quarter of the cells).
@@ -2397,10 +2411,9 @@ impl Plan {
             }
         };
         let distance = i64::from(key.distance(state.camera));
-        if key.level > 0
-            && (distance < hold(i64::from(state.detail) * 16 + 16)
-                || distance.max(i64::from(self.elevation))
-                    < if world { hold(threshold) } else { threshold })
+        if distance < hold(i64::from(state.detail) * 16 + 16)
+            || distance.max(i64::from(self.elevation))
+                < if world { hold(threshold) } else { threshold }
         {
             state.split.insert(key);
             for child in key.children() {
@@ -2519,21 +2532,28 @@ fn wanted_tiles(
         level: key.level,
     };
     let mut backdrop = FxHashSet::default();
-    let mut tiles: Vec<_> = plan
-        .nodes
-        .iter()
-        .filter(|key| !plan.split.contains(key) && !sampled(key))
-        .map(|&key| {
-            if !ready.contains_key(&key)
-                && let Some(coarse) = plan.backdrop(key)
-                && !sampled(&coarse)
-            {
-                backdrop.insert(coarse);
-            }
-            let first = key.reach(camera) < plan.first;
-            wanted(if first { SEAM } else { REST }, key)
-        })
-        .collect();
+    let mut tiles = Vec::with_capacity(plan.nodes.len().saturating_sub(ready.len()));
+    for &key in plan.nodes.iter() {
+        if key.level != 0 && plan.split.contains(&key) {
+            continue;
+        }
+        let present = ready.contains_key(&key);
+        if present && !stale.contains(&key) {
+            continue;
+        }
+        // A parent covers its child, so its nearest point cannot be
+        // farther away. No ancestor of a leaf inside the seam can stand in.
+        // Use the plan camera for that test, the live camera for priority.
+        if !present
+            && plan.stands_in(key)
+            && let Some(coarse) = plan.backdrop(key)
+            && !sampled(&coarse)
+        {
+            backdrop.insert(coarse);
+        }
+        let first = key.reach(camera) < plan.first;
+        tiles.push(wanted(if first { SEAM } else { REST }, key));
+    }
     tiles.extend(backdrop.into_iter().map(|key| wanted(BACKDROP, key)));
     tiles.into_iter()
 }
@@ -4524,19 +4544,15 @@ impl Lod {
         self.summary_asks
             .retain(|&column| plan.needs_summary(column));
         // Complete resident columns need no duplicate noise work.
-        let mut standins = Vec::new();
         let mut empty_standin: Option<Arc<TileColumns>> = None;
         for &key in &self.plan.by_level[0] {
             if self.covered.contains(&(key.x, key.z)) && !self.ready.contains_key(&key) {
                 let standin = empty_standin.get_or_insert_with(TileColumns::empty).clone();
                 self.ready.insert(key, standin);
-                standins.push(key);
             }
         }
+        // The bottom-up pass already includes every newly covered column.
         self.rebuild_selection();
-        for key in standins {
-            self.refresh_path(key);
-        }
         for key in gone {
             self.mark_side_neighbors_of(key);
         }
@@ -4625,15 +4641,22 @@ impl Lod {
         self.complete.clear();
         // The plan indexes nodes by level, children before parents. Plans
         // built by tests may not; sort those once.
-        let keys: Vec<TileKey> = if self.plan.by_level.iter().any(|level| !level.is_empty()) {
-            self.plan.by_level.iter().flatten().copied().collect()
-        } else {
-            let mut keys: Vec<_> = self.plan.nodes.iter().copied().collect();
-            keys.sort_unstable_by_key(|key| (key.level, key.x, key.z));
-            keys
-        };
-        for key in keys {
-            let (complete, active) = self.evaluate(key);
+        let mut fallback = Vec::new();
+        if self.plan.by_level.iter().all(Vec::is_empty) {
+            fallback.extend(self.plan.nodes.iter().copied());
+            fallback.sort_unstable_by_key(|key| (key.level, key.x, key.z));
+        }
+        for &key in self.plan.by_level.iter().flatten().chain(&fallback) {
+            // Missing entries mean incomplete in evaluate(). Leave unsampled
+            // leaves out until refresh_path receives their first result.
+            if key.level == 0 && !self.ready.contains_key(&key) {
+                continue;
+            }
+            let (complete, active) = if key.level == 0 {
+                (true, !self.covered.contains(&(key.x, key.z)))
+            } else {
+                self.evaluate(key)
+            };
             self.complete.insert(key, complete);
             if active {
                 self.active.insert(key);
@@ -5173,11 +5196,12 @@ impl Lod {
         self.wanted.extend(
             wanted_tiles(&self.plan, &self.ready, &self.stale, camera)
                 .filter(|w| {
-                    !retry.contains_key(&TileKey {
-                        x: w.x,
-                        z: w.z,
-                        level: w.level,
-                    })
+                    retry.is_empty()
+                        || !retry.contains_key(&TileKey {
+                            x: w.x,
+                            z: w.z,
+                            level: w.level,
+                        })
                 })
                 .map(std::cmp::Reverse),
         );
@@ -6063,6 +6087,70 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn sample_priorities_match_the_full_leaf_and_ancestor_walk_after_a_turn() {
+        let first = Plan::new([-960, -176], 128, 2048);
+        let mut ready = FxHashMap::default();
+        let mut stale = FxHashSet::default();
+        for &key in first.nodes.iter() {
+            if key.x.rem_euclid(3) == 0 {
+                ready.insert(key, ());
+                if key.z.rem_euclid(7) == 0 {
+                    stale.insert(key);
+                }
+            }
+        }
+        let plan = Plan::with_previous([-960, -192], 128, 2048, &first, 0, false, None);
+        // Priorities follow the live camera while the seam follows the plan.
+        let camera = [-945, -177];
+        let missing = |key: &TileKey| !ready.contains_key(key) || stale.contains(key);
+        let mut expected = Vec::new();
+        let mut coarse = FxHashSet::default();
+        let request = |key: TileKey, class| Wanted {
+            class,
+            distance: i64::from(key.distance(camera)),
+            x: key.x,
+            z: key.z,
+            level: key.level,
+        };
+        for &key in plan.nodes.iter() {
+            if plan.split.contains(&key) || !missing(&key) {
+                continue;
+            }
+            expected.push(request(
+                key,
+                if key.reach(camera) < plan.first {
+                    SEAM
+                } else {
+                    REST
+                },
+            ));
+            if ready.contains_key(&key) {
+                continue;
+            }
+            let parent = key.parent();
+            let grandparent = parent.parent();
+            let eligible =
+                |k: TileKey| plan.nodes.contains(&k) && k.reach(plan.camera) >= plan.near;
+            if eligible(parent) {
+                let tile = if eligible(grandparent) {
+                    grandparent
+                } else {
+                    parent
+                };
+                if missing(&tile) {
+                    coarse.insert(tile);
+                }
+            }
+        }
+        assert!(!coarse.is_empty());
+        expected.extend(coarse.into_iter().map(|k| request(k, BACKDROP)));
+        expected.sort_unstable();
+        let mut actual: Vec<_> = wanted_tiles(&plan, &ready, &stale, camera).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn far_plan_is_bounded_and_near_tiles_align_with_chunks() {
         for camera in [[0, 0], [-1, -17], [1023, -4097]] {
