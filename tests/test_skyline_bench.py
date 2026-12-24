@@ -8,6 +8,19 @@ import unittest
 from tools import skyline_bench as bench
 from tools import skyline_soak
 from tools import skyline_flight
+from tools import skyline_view
+
+
+class ViewTests(unittest.TestCase):
+    def test_frame_tail_uses_nearest_rank_and_strict_tick_budget(self):
+        actual = skyline_view.summarize({"frame_ms": list(range(100, 0, -1))})
+        self.assertEqual(actual, dict(frames=100, fps=1000 / 50.5, p50=50, p95=95,
+                                      p99=99, maximum=100, over50=50))
+
+    def test_reject_invalid_flight(self):
+        for frames in ([], [0], [1, -1], [float("nan")], [float("inf")]):
+            with self.assertRaises(ValueError):
+                skyline_view.summarize({"frame_ms": frames})
 
 
 class FlightTests(unittest.TestCase):
