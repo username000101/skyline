@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ def summarize(leg):
                 maximum=frames[-1], over50=sum(t > 50 for t in frames))
 
 
-def fly(control, pid, distance, lod, detail):
+def fly(control, pid, distance, lod, detail, profile):
     pb.poll(control, lambda s: s.get("player") and s.get("renderer", {}).get("drawn_sections", 0) > 0, 120)
     control("tp -960 150 -176")
     control("fly -960 150 -176 -960 150 -176 0.1 30")
@@ -34,10 +35,14 @@ def fly(control, pid, distance, lod, detail):
     start, _ = pb.poll(control, lambda s: s["renderer"]["drawn_sections"] > 0, 60)
     bench.require(start["render_distance"] == 10 and start["lod"]["effective_distance"] == 0,
                   "Unexpected warmup view")
+    if profile:
+        control("profile start --no-samples --timeline")
     control(f"render-distance {distance}")
     control(f"lod-distance {lod}")
     legs = []
     for z, end in [(-176, 336), (336, -176)]:
+        if profile:
+            control("profile mark " + ("out" if z == -176 else "back"))
         raw = control(f"fly -960 150 {z} -960 150 {end} 16 30 raw", timeout=90)
         status = control("status")
         bench.require(status["render_distance"] == distance and status["lod"]["effective_distance"] == lod
@@ -47,10 +52,11 @@ def fly(control, pid, distance, lod, detail):
                       and math.dist(status["player"]["position"], [-960, 150, end]) < 3,
                       "View or route changed")
         legs.append(dict(raw=raw, summary=summarize(raw), status=status, rss=pb.rss_bytes(pid)))
-    return dict(start=start, legs=legs)
+    capture = control("profile stop")["path"] if profile else None
+    return dict(start=start, legs=legs, capture=capture)
 
 
-def run(exe, output, distance, lod, detail):
+def run(exe, output, distance, lod, detail, profile):
     with tempfile.TemporaryDirectory(prefix="sky-view-") as tmp:
         root = Path(tmp)
         env = bench.isolated(root, None)
@@ -66,7 +72,10 @@ def run(exe, output, distance, lod, detail):
         with output.with_suffix(".log").open("x") as log:
             proc = subprocess.Popen(cmd, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
-                result = fly(control, proc.pid, distance, lod, detail)
+                result = fly(control, proc.pid, distance, lod, detail, profile)
+                if profile:
+                    report, = root.rglob(Path(result["capture"]).name)
+                    shutil.copyfile(report, output.with_suffix(".hzperf"))
             finally:
                 if proc.poll() is None:
                     try:
@@ -87,6 +96,7 @@ def main():
     parser.add_argument("--distances", type=int, nargs="+", default=[16, 32, 64, 128])
     parser.add_argument("--lod", type=int, default=0)
     parser.add_argument("--detail", choices=["full", "reduced"], default="full")
+    parser.add_argument("--profile", action="store_true", help="save a client and server timeline beside each JSON")
     args = parser.parse_args()
     exe = args.game.resolve(strict=True)
     meta = dict(runner_revision=bench.command("git", "rev-parse", "HEAD"), binary=bench.digest(exe),
@@ -94,7 +104,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     for i, distance in enumerate(args.distances):
         path = args.output / f"{i}-{distance}.json"
-        data = run(exe, path, distance, args.lod, args.detail)
+        data = run(exe, path, distance, args.lod, args.detail, args.profile)
         path.write_text(json.dumps(dict(meta, distance=distance, **data)), encoding="utf-8")
         print(path.name, [leg["summary"] for leg in data["legs"]], flush=True)
 

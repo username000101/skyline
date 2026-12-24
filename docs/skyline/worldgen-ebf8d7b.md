@@ -167,3 +167,30 @@ stall to a particular generator stage or compare Skyline with Horizon.
 
 - Client SHA-256 `a27c954e09532c1d5e95b7c3c2e487cc06b13d26d135bdf583408b0fe86fb3d5`
 - Resource key `a3dcda28f3c3e4335e20cc5a639f7229f3026978c378f9395a5264e18d1f9a0d`
+
+### Capturing the return
+
+Run the same route with the integrated profiler enabled. The timeline
+adds overhead. Compare captures with captures and keep unprofiled frame
+measurements separate. The summary groups main-thread intervals by start
+time, between the out and back marks and from back to capture stop. This
+includes the endpoint status requests. Calls can nest and multiple calls
+can belong to one frame.
+
+```sh
+python3 tools/skyline_view.py target/skyline/trace-full --distances 128 --lod 2048 --profile
+python3 tools/skyline_view.py target/skyline/trace-reduced --distances 128 --lod 2048 --detail reduced --profile
+cargo run --offline --locked -p horizon-perf-format --example view_trace -- target/skyline/trace-full/0-128.hzperf
+```
+
+Same release executable as above. One return per mode. Total main-thread
+milliseconds over the return, with the largest single plan rebuild at right.
+
+| Detail | update_world | lod_update | ↳ lod_plan | ↳ lod_wanted | ↳ lod_results | lod_upload | streaming | upload_queue | Max plan |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | 4710 | 2837 | 1259 | 648 | 110 | 722 | 157 | 464 | 97.74 |
+| Reduced | 4672 | 2867 | 1234 | 673 | 194 | 677 | 143 | 446 | 65.56 |
+
+Each return rebuilt the plan 32 times. 23 full and 25 reduced rebuilds
+exceeded 30 ms. The full-detail result drain p99 was 0.82 ms. Prioritize
+replanning and sample selection before imposing new result budgets.
