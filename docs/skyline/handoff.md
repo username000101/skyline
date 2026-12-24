@@ -18,36 +18,20 @@ The run started at render distance 10 and changed to 128, with simulation
 distance 12. [IntegratedServer follow_distances](../../crates/horizon-client/src/game/world/integrated.rs)
 also sets the streaming radius to the render distance. A circular footprint
 grows from 317 to 51,433 columns before margins. That is a geometry estimate.
-Actual generation, residency, LOD coverage and frame cost need measurement.
 
-### Start with world generation
+### Resume profiling
 
-1. Reproduce the isolated baseline on the current host with prepared
-   resources and a fresh output path.
+The [26.4.1 measurements](worldgen-ebf8d7b.md) cover seeded terrain and
+decoration on 1, 4 and 8 workers plus isolated client flights at 16, 32,
+64 and 128 chunks with distant terrain off and at 2048.
 
-   ```sh
-   python3 tools/skyline_bench.py run chunks target/skyline/worldgen-baseline.json --workers 1 4 8
-   ```
-
-   The [historical release comparison](versions-4b107e5-b1c0943.md#chunk-generation)
-   on a Ryzen 7 5700G measured 212.21 ms for 256 terrain columns and
-   39.98 ms for 196 interior decoration centres at eight workers.
-   These are batch medians. Lighting, mesh construction and GPU upload
-   were outside those timers.
-2. Profile the [generator](../../crates/horizon-world/src/worldgen.rs)
-   and [terrain adapter](../../crates/horizon-client/src/vanillagen.rs).
-   Separate density and noise evaluation, biomes, structures, carving and
-   decoration. Trace which work the [LOD source](../../crates/horizon-client/src/vanillagen/lod.rs)
-   and [LOD scheduler](../../crates/horizon-client-render/src/lod.rs)
-   already avoid. Choose the first optimization from measured costs.
-   SIMD, reuse of intermediate samples and GPU generation remain ideas.
-3. Compare fresh exploration and a warm return at 16, 32, 64 and 128
-   chunks on the same route, seed, resolution, simulation distance and
-   frame settings. Record the revision, hardware, available memory,
-   worker count, frame and tick p50/p95/p99/max, terrain ready on arrival,
-   memory, meshing and upload times. Check seeded terrain and decoration
-   across worker counts before timing. Use the isolation rules in
-   [AGENTS.md](../../AGENTS.md) for all game runs.
+1. Reproduce the 128-chunk return with full and reduced detail. Split
+   client update time into near streaming, far tile work and upload
+   processing. Record per-tick durations and mesh job times separately.
+   Keep the immediate return and add a settled return as a separate case.
+2. In the generator, distinguish deferred structure waits from useful
+   neighbouring builds before tuning the helper budget. Compare snapshots
+   and whole-batch time using the commands in the measurement report.
 
 ### Return to streaming
 

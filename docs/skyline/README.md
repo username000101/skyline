@@ -5,10 +5,10 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
-**World generation and distant terrain come next.** Start with the
-[development checkpoint](handoff.md#development-checkpoint). It records
-the playable build, the first measurement to run and where to resume
-streaming and simulation work. [Fresh checkout](handoff.md#fresh-checkout)
+**World generation and distant terrain.** The [generator and client profiles](worldgen-ebf8d7b.md)
+cover structure contention and view expansion. The
+[development checkpoint](handoff.md#development-checkpoint) lists the
+next measurements and where to resume streaming and simulation work. [Fresh checkout](handoff.md#fresh-checkout)
 covers resource preparation.
 
 ## Evidence so far
