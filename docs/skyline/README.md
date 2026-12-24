@@ -20,8 +20,10 @@ but failed terrain equality after a short reversal. Keep it benchmark-only.
 evicted terrain and the first decoration ranks. [Ordered departures](fringe-a3afda8.md)
 kept overlapping jobs in order and reduced sampled cache data. Tick-end
 service recovered the timed server arrivals but exceeded its soft budget.
-Next profile long updates, bound batch and queue growth, then test persistent
-worlds before considering live integration.
+[Capped receipts and Anvil returns](batches-172f10c.md) passed terrain
+replay. A single completion can still exceed the pass budget. Next separate
+planning CPU time from scheduling delays, identify expensive result types
+and bound queued views before live integration.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
