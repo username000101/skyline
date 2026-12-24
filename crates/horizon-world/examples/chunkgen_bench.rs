@@ -454,6 +454,12 @@ fn main() -> Result<(), Error> {
         "threads": threads, "wall_s": elapsed.as_secs_f64(), "cpu_s": cpu_elapsed,
         "biomes_ms_chunk": per_chunk(|t| t.biomes), "noise_ms_chunk": per_chunk(|t| t.noise),
         "structures_ms_chunk": per_chunk(|t| t.structures),
+        "structure_lookup_ms_chunk": per_chunk(|t| t.structure_lookup),
+        "deferred_references_ms_chunk": per_chunk(|t| t.deferred_references),
+        "aquifer_setup_ms_chunk": per_chunk(|t| t.aquifer_setup),
+        "density_ms_chunk": per_chunk(|t| t.density),
+        "heightmaps_ms_chunk": per_chunk(|t| t.heightmaps),
+        "carving_mask_ms_chunk": per_chunk(|t| t.carving_mask),
         "surface_ms_chunk": per_chunk(|t| t.surface), "carvers_ms_chunk": per_chunk(|t| t.carvers)});
         if !pack_names.is_empty() {
             bench["packs"] = serde_json::json!(pack_names);

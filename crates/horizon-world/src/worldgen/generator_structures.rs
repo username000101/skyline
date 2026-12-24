@@ -1185,6 +1185,7 @@ impl StructureState {
         &self,
         context: &mut impl super::structure::start::StartContext,
         chunk: ChunkPos,
+        deferred_time: &mut std::time::Duration,
     ) -> Vec<Arc<StructureStart>> {
         let (bx, bz) = (chunk.x * 16, chunk.z * 16);
         let mut out = Vec::new();
@@ -1225,6 +1226,7 @@ impl StructureState {
             }
         }
         if busy_count > 0 {
+            let start = std::time::Instant::now();
             // Help on halo chunks while waiting out each busy chunk (see
             // `help_halo`); the cursor moves only forward within this call.
             let mut halo = HaloCursor::new();
@@ -1244,6 +1246,7 @@ impl StructureState {
                     slot_idx += 1;
                 }
             }
+            *deferred_time += start.elapsed();
         }
         if out.len() <= 1 {
             return out;
@@ -2788,7 +2791,7 @@ mod tests {
                     release: Mutex::new(Some(tx_release)),
                 };
                 rx_ready.recv().unwrap();
-                let out = state.references(&mut context, target);
+                let out = state.references(&mut context, target, &mut Default::default());
                 (out, context.queried.into_inner().unwrap())
             });
 
@@ -2816,7 +2819,7 @@ mod tests {
                 queried: Mutex::new(Vec::new()),
                 release: Mutex::new(None),
             };
-            let uncontended = state.references(&mut idle, target);
+            let uncontended = state.references(&mut idle, target, &mut Default::default());
             assert!(
                 idle.queried.into_inner().unwrap().is_empty(),
                 "uncontended pass must hit cached starts for all 289 chunks"

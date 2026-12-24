@@ -37,7 +37,9 @@ use super::{
     settings::NoiseSettings,
     spawn_finder::{SpawnTargetPoint, find_spawn_position},
     tags::TagDefinitions,
-    terrain::{PreLightChunkStage, TerrainAquifer, TerrainBlockStates, TerrainChunk, fill_noise},
+    terrain::{
+        PreLightChunkStage, TerrainAquifer, TerrainBlockStates, TerrainChunk, fill_noise_timed,
+    },
 };
 use crate::{
     heightmap::{HeightmapState, HeightmapType},
@@ -1169,6 +1171,8 @@ where
         )
         .map_err(stage("noise"))?;
         chunk.set_generation_stage(PreLightChunkStage::Biomes);
+        let lookup = std::time::Instant::now();
+        let mut deferred_time = std::time::Duration::ZERO;
         let (references, own_starts) = match &self.structures {
             Some(structures)
                 if self
@@ -1182,12 +1186,14 @@ where
                     valid: BTreeSet::new(),
                 };
                 (
-                    structures.references(&mut queries, pos),
+                    structures.references(&mut queries, pos, &mut deferred_time),
                     structures.starts_at(&mut queries, pos),
                 )
             }
             _ => (Vec::new(), Starts::default()),
         };
+        worker.timings.structure_lookup += lookup.elapsed();
+        worker.timings.deferred_references += deferred_time;
         // `FlatLevelSource.buildTerrain`: the layers, and nothing else (no noise, surface or carvers).
         if let Some(flat) = &self.flat {
             for (i, &state) in flat.states.iter().enumerate() {
@@ -1273,7 +1279,6 @@ where
             *context = std::mem::take(context).with_world_fields(fields);
         }
         worker.timings.structures += lap(&mut clock);
-        worker.timings.noise += lap(&mut clock);
         let mut aquifer: Box<dyn TerrainAquifer> = match &self.aquifer {
             Some(samplers) => Box::new(
                 NoiseBasedAquifer::new(
@@ -1294,7 +1299,9 @@ where
                 data.registry.default_state("minecraft:air").unwrap(),
             )),
         };
-        worker.timings.noise += lap(&mut clock);
+        let setup = lap(&mut clock);
+        worker.timings.aquifer_setup += setup;
+        worker.timings.noise += setup;
         // The density cells this fill needs are mostly in the climate volumes
         // of this chunk and its +X/+Z neighbours, sampled for their biomes.
         let mut lattice = Vec::new();
@@ -1311,7 +1318,7 @@ where
         let filled = self
             .try_fill_mod_terrain(pos, &mut chunk, &mut block_entities, [min, height], &center)
             .unwrap_or_else(|| {
-                fill_noise(
+                fill_noise_timed(
                     &mut chunk,
                     volume,
                     self.router.get(RouterField::FinalDensity).as_ref(),
@@ -1319,6 +1326,7 @@ where
                     aquifer.as_mut(),
                     self.settings.default_block,
                 )
+                .map(|elapsed| worker.timings.density += elapsed)
             });
         context.clear_lattice();
         filled.map_err(stage("noise"))?;
@@ -1374,7 +1382,9 @@ where
                 .map(|id| carvers[id.0 as usize].as_slice())
         })
         .map_err(stage("carvers"))?;
-        worker.timings.carvers += lap(&mut clock);
+        let mask_time = lap(&mut clock);
+        worker.timings.carving_mask += mask_time;
+        worker.timings.carvers += mask_time;
         if !mask.is_empty() {
             let mut resolver = self.source.resolver(
                 &self.climate,
@@ -1416,6 +1426,7 @@ where
                 HeightmapType::WorldSurface,
             ])
             .map_err(stage("heightmaps"))?;
+        worker.timings.heightmaps += lap(&mut clock);
         chunk.set_generation_stage(PreLightChunkStage::Terrain);
         let _ = sea;
         Ok(ProtoChunk {
@@ -2121,7 +2132,19 @@ pub struct StageTimings {
     pub surface: std::time::Duration,
     /// Structure starts/references and terrain adaptation.
     pub structures: std::time::Duration,
-    /// Carving mask generation/application and final heightmap priming.
+    /// Subset of structures including references and the centre's starts.
+    pub structure_lookup: std::time::Duration,
+    /// Subset of lookup spent revisiting busy starts, including useful halo work.
+    pub deferred_references: std::time::Duration,
+    /// Disjoint subsets of noise. The remainder includes lattice preparation,
+    /// material selection, aquifer queries and block writes.
+    pub aquifer_setup: std::time::Duration,
+    pub density: std::time::Duration,
+    /// Final heightmap priming after carving.
+    pub heightmaps: std::time::Duration,
+    /// Subset of carvers spent generating the mask.
+    pub carving_mask: std::time::Duration,
+    /// Carving mask generation and application.
     pub carvers: std::time::Duration,
 }
 /// Worker-owned mutable caches. Biome temperature caches mirror vanilla's

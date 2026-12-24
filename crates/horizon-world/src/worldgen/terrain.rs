@@ -854,6 +854,26 @@ pub fn fill_noise<B: TerrainBlockStates>(
     aquifer: &mut (impl TerrainAquifer + ?Sized),
     default_block: BlockStateId,
 ) -> Result<(), TerrainError> {
+    fill_noise_timed(
+        chunk,
+        volume,
+        final_density,
+        context,
+        aquifer,
+        default_block,
+    )
+    .map(|_| ())
+}
+
+/// Return the time spent evaluating the density field inside the fill.
+pub(super) fn fill_noise_timed<B: TerrainBlockStates>(
+    chunk: &mut TerrainChunk<'_, B>,
+    volume: DensityVolume,
+    final_density: &dyn DensitySampler,
+    context: &mut SamplerContext,
+    aquifer: &mut (impl TerrainAquifer + ?Sized),
+    default_block: BlockStateId,
+) -> Result<std::time::Duration, TerrainError> {
     let size = volume.size();
     let mut run_with = |scratch: &mut Vec<f32>| {
         if scratch.len() < size {
@@ -890,7 +910,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
     aquifer: &mut (impl TerrainAquifer + ?Sized),
     default_block: BlockStateId,
     density: &mut [f32],
-) -> Result<(), TerrainError> {
+) -> Result<std::time::Duration, TerrainError> {
     let [sx, sy, sz] = volume.sizes();
     let [bx, by, bz] = volume.minimum();
     if sx != 16
@@ -912,7 +932,9 @@ fn fill_noise_inner<B: TerrainBlockStates>(
     } else {
         air_above.unwrap_or(i32::MAX)
     };
+    let start = std::time::Instant::now();
     context.sample_terrain(final_density, density, volume, limit)?;
+    let density_time = start.elapsed();
     let default_props = chunk.blocks.properties.heightmap_state(default_block);
     // A non-air, non-fluid default block may be written as a run without asking
     // the aquifer or touching the heightmap below the run's top.
@@ -1035,7 +1057,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
             }
         }
     }
-    Ok(())
+    Ok(density_time)
 }
 
 #[cfg(test)]
