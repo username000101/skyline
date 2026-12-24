@@ -5,8 +5,14 @@ The first target is a smooth flight over a busy factory while new terrain loads
 and moving structures cross chunk boundaries. Test small machines as well as
 many-core hosts. Keep a working single-worker path.
 
-[Resume on a new machine](handoff.md) covers resource preparation, replay
-and the next timing runs.
+**World generation and distant terrain come next.** Start with the
+[development checkpoint](handoff.md#development-checkpoint). It records
+the playable build, the first measurement to run and where to resume
+streaming and simulation work. [Fresh checkout](handoff.md#fresh-checkout)
+covers resource preparation.
+
+## Evidence so far
+
 [26.3 and 26.4.1 release measurements](versions-4b107e5-b1c0943.md) compare
 factory ticks and chunk generation on one, four and eight workers.
 The [macOS replay and timings](late-ticks-b1c0943.md#macos-follow-up)
@@ -21,9 +27,8 @@ evicted terrain and the first decoration ranks. [Ordered departures](fringe-a3af
 kept overlapping jobs in order and reduced sampled cache data. Tick-end
 service recovered the timed server arrivals but exceeded its soft budget.
 [Capped receipts and Anvil returns](batches-172f10c.md) passed terrain
-replay. A single completion can still exceed the pass budget. Next separate
-planning CPU time from scheduling delays, identify expensive result types
-and bound queued views before live integration.
+replay. A single completion can still exceed the pass budget. The
+[streaming follow-up](handoff.md#return-to-streaming) remains open.
 
 Start with the [optimization inventory](optimizations.md) for active
 paths, fallbacks and the checks to repeat after a version change.
@@ -144,16 +149,18 @@ skipping a loaded farm's simulation.
 The phases track workstreams. Simulation experiments are already in
 progress alongside measurement. Current priority order follows.
 
-1. **26.4.1 compatibility.** Extend [port coverage](version-ports.md)
+1. **Generation and distant terrain.** Profile terrain and decoration,
+   inspect the existing LOD paths and measure frame times at 16, 32, 64
+   and 128 chunks. Preserve seed fidelity and technical play.
+2. **Streaming and simulation.** Resume the [open experiments](handoff.md#return-to-streaming)
+   before integrating the benchmark terrain owner into the live game.
+3. **26.4.1 compatibility.** Extend [port coverage](version-ports.md)
    to authenticated sessions, packet and command parity, technical
    contraptions and seeded world generation at matched tick counts.
-2. **Performance.** Use the [release measurements](versions-4b107e5-b1c0943.md)
-   as the reference for convoy and generation work. Investigate the
-   post-355 tick tail and measure frame times while streaming under load.
-3. **Mod prototype.** Measure one bounded assembly query alongside the
+4. **Mod prototype.** Measure one bounded assembly query alongside the
    existing API. Keep ordered fallback for unknown listeners until owner
    transfer, cancellation and interference tests pass.
-4. **Independence.** Resume native formats and Bridge after the version
+5. **Independence.** Resume native formats and Bridge after the version
    boundary and mod contracts have reproducible coverage.
 
 | Phase | Deliverable | Evidence to advance |
