@@ -64,6 +64,20 @@ class PrePushTests(unittest.TestCase):
     def assert_private_rejected(self, result):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(".local/artifact.txt", result.stderr)
+        self.assertNotIn("Local checks passed", result.stderr)
+
+    def test_progress_distinguishes_new_and_cached_objects(self):
+        tip = self.commit_file("note.md", "New content")
+        update = self.update("refs/heads/main", tip)
+        first = self.push(update)
+        self.assert_passed(first)
+        self.assertIn("1/2 Repository hygiene", first.stderr)
+        self.assertIn("2/2 Private files", first.stderr)
+        self.assertIn("Scanned 1/1", first.stderr)
+        self.assertIn("Local checks passed", first.stderr)
+        again = self.push(update)
+        self.assert_passed(again)
+        self.assertIn("1 cached, 0 file versions to scan", again.stderr)
 
     def test_clean_branch_ignores_unpushed_refs_and_head(self):
         self.git("checkout", "-b", "local-only")

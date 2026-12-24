@@ -258,13 +258,28 @@ def table_blobs_in_revisions(revisions, range_spec, remember=False):
     remember (pre-push only): skip the blobs an earlier push found clean, and record the ones found clean now. Reading
     every blob main ever added took 28+ minutes on 2026-11-26; which commits are scanned is unchanged. Never in CI: a
     runner keeps .git between jobs, and a pull request's job could leave a record there."""
+    if remember:
+        print("[pre-push] Collecting file versions from Git history...", file=sys.stderr, flush=True)
     baseline = baseline_blobs(revisions, range_spec)
     candidates = candidate_blobs(revisions, baseline)
     blobs = {blob for _, blob in candidates}
     key = table_rule_key() if remember else None
     known = known_clean_blobs(key) if remember else set()
     unknown = blobs - known
-    guilty = table_blobs(sorted(unknown))
+    if remember:
+        pending = sorted(unknown)
+        total = len(pending)
+        print(f"[pre-push] {len(blobs) - total:,} cached, {total:,} file versions to scan.",
+              file=sys.stderr, flush=True)
+        # Keep the fingerprint function (and its cache key) unchanged.
+        guilty = set()
+        for start in range(0, total, 10000):
+            batch = pending[start:start + 10000]
+            guilty.update(table_blobs(batch))
+            print(f"[pre-push] Scanned {start + len(batch):,}/{total:,} file versions.",
+                  file=sys.stderr, flush=True)
+    else:
+        guilty = table_blobs(sorted(unknown))
     if remember and unknown - guilty:
         remember_clean_blobs(key, known | (unknown - guilty))
     return {path for path, blob in candidates if blob in guilty}
@@ -344,6 +359,8 @@ def main():
                  else ["HEAD"] if args.history else None)
     history = args.history or args.pre_push or bool(args.range)
     # Millions of entries in a long history repeat a few thousand paths: judge each path once.
+    if args.pre_push and revisions:
+        print("[pre-push] Checking paths in Git history...", file=sys.stderr, flush=True)
     rejected = sorted(path for path in paths_in_repository(history, revisions) if path and prohibited(path))
     tables = set()
     if history:
