@@ -26,6 +26,24 @@ class FlightTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Fringe diverged"):
                 skyline_flight.return_stats(events, ref, strict=True)
 
+    def test_batch_cap_covers_every_receipt_including_non_peak_updates(self):
+        view = dict(batch_limit=4, drain_stats=[2, 3000010, 3000010],
+                    drain_passes=[[11, 3000010, 1000000, 900000, 2, 6, 4, 2, 1800000]],
+                    drain_stages=[[2, 100, 1600000, 900, 199000]])
+        profile = skyline_flight.drain_profile(view, 4)
+        self.assertEqual((profile["over_3ms"], profile["max_batch"]), (1, 4))
+        self.assertEqual(profile["peak"]["slowest_update"][2], 1600000)
+        view["drain_passes"][0][6] = 5
+        with self.assertRaisesRegex(ValueError, "batch profile"):
+            skyline_flight.drain_profile(view, 4)
+
+    def test_disk_lookups_can_repeat_but_decoration_cannot(self):
+        load, decorate = [0, 0, 0, 1, 0], [0, 0, 1, 1, 0]
+        events = [load, decorate, load]
+        ref, _ = skyline_flight.return_stats(events, None, disk=True, strict=True)
+        with self.assertRaisesRegex(ValueError, "Fringe diverged"):
+            skyline_flight.return_stats([*events, decorate], ref, disk=True, strict=True)
+
     def test_return_compares_only_first_overlapping_writes(self):
         events = [[0, 0, 1, x, 0] for x in (0, 2, 8)]
         gen = [0, 0, 0, 0, 0]

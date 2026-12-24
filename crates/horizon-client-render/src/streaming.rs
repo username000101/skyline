@@ -871,6 +871,21 @@ impl Mailbox {
             }
         }
     }
+    #[cfg(feature = "flight-bench")]
+    fn take_prefix(&self, dst: &mut VecDeque<Done>, limit: usize) {
+        dst.clear();
+        if let Some(mut queue) = self.try_lock() {
+            if queue.len() <= limit {
+                std::mem::swap(&mut *queue, dst);
+            } else {
+                dst.extend(queue.drain(..limit));
+            }
+            if let Some(timing) = self.timing.get() {
+                timing.lock().unwrap().collect(dst.len());
+            }
+        }
+    }
+
     fn try_recv(&self) -> Option<Done> {
         self.pop(&mut *self.try_lock()?)
     }
@@ -2731,6 +2746,24 @@ impl Streaming {
         hz_laps.lap("st_relight_edits");
         let deferred = std::mem::take(&mut self.deferred).into_iter();
         let mut received = std::mem::take(&mut self.received_scratch);
+        #[cfg(feature = "flight-bench")]
+        let deferred = if let Some(h) = self.flight_return.as_mut()
+            && let Some(cap) = h.batch
+        {
+            let mut older = deferred.collect::<Vec<_>>();
+            if older.len() > cap {
+                self.deferred = older.split_off(cap);
+            }
+            self.shared
+                .done
+                .take_prefix(&mut received, cap - older.len());
+            h.accepted = older.len() + received.len();
+            older.into_iter()
+        } else {
+            self.shared.done.take_into(&mut received);
+            deferred
+        };
+        #[cfg(not(feature = "flight-bench"))]
         self.shared.done.take_into(&mut received);
         self.resume_plan_update(
             world,
@@ -2786,6 +2819,13 @@ impl Streaming {
                     self.receive_decorated(x, z, *region, finals, writes, world)
                 }
                 Done::Generated(chunk) => {
+                    #[cfg(feature = "flight-bench")]
+                    if let Some(h) = self.flight_return.as_mut()
+                        && h.disk
+                        && self.generating.contains(&(chunk.x, chunk.z))
+                    {
+                        h.disk_reads += 1;
+                    }
                     if let Some(chunk) = self.receive_generated(chunk, world) {
                         return PlanStep::Save { chunk, resume };
                     }
@@ -6395,6 +6435,33 @@ mod tests {
         assert_eq!(bytes, 960);
         assert_eq!(pending.len(), 1);
         assert!(pending.contains(&(2, 0, 0)));
+    }
+
+    #[cfg(feature = "flight-bench")]
+    #[test]
+    fn bounded_receipts_preserve_fifo_and_leave_late_work_pending() {
+        let mailbox = Mailbox::default();
+        mailbox.timing.get_or_init(Default::default);
+        let mut batch = VecDeque::new();
+        for x in 0..5 {
+            mailbox.send(Done::Proto(x, 0, Box::new(()), false));
+        }
+        for (limit, expected) in [(0, vec![]), (2, vec![0, 1]), (2, vec![2, 3]), (2, vec![4])] {
+            mailbox.take_prefix(&mut batch, limit);
+            let actual: Vec<_> = batch
+                .iter()
+                .map(|item| match item {
+                    Done::Proto(x, ..) => *x,
+                    _ => panic!(),
+                })
+                .collect();
+            assert_eq!(actual, expected);
+        }
+        assert!(!mailbox.has_pending());
+        assert_eq!(
+            mailbox.timing.get().unwrap().lock().unwrap().totals[0][0],
+            5
+        );
     }
 
     #[cfg(feature = "flight-bench")]

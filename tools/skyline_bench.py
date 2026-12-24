@@ -95,7 +95,7 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
              serial_grid=False, sweeps=False, terrain=None, population=1500, bodies=None, paths=None,
              indexed_hits=False, scheduler=None, ticks=80, repeats=5, audit=False, ordered=False,
              convoy=False, pairs=None, serial_pushes=False, legacy_nav=False, nav_only=None,
-             flight=None, pump="tick", stress=None, return_mode="discard"):
+             flight=None, pump="tick", stress=None, return_mode="discard", batch=0):
     with tempfile.TemporaryDirectory(prefix="skyline-") as tmp:
         root = Path(tmp)
         env = isolated(root, workers if suite == "mobs" else None)
@@ -113,6 +113,9 @@ def run_once(exe, suite, resources, workers, snapshot=False, *, descent=None, sc
                     "Flight stress requires a moving view")
             env["MOB_TICK_BENCH_STRESS"] = stress
             env["MOB_TICK_BENCH_RETURN"] = return_mode
+            env["MOB_TICK_BENCH_BATCH"] = str(batch)
+            if return_mode == "disk":
+                env["MOB_TICK_BENCH_DISK"] = str(root / "flight-save")
         if pump != "tick":
             require(suite == "mobs" and flight and pump in ("server", "guarded"),
                     "A between-tick pump requires a moving view")

@@ -36,7 +36,28 @@ def pipeline_stats(flight, background):
     return result
 
 
-def return_stats(events, reference, *, strict=False):
+def drain_profile(view, limit):
+    """Report the longest pass and its slowest update, including time outside that update."""
+    passes, stages = view["drain_passes"], view["drain_stages"]
+    bench.require(view["batch_limit"] == limit and len(passes) == len(stages)
+                  and sum(p[4] for p in passes) == view["drain_stats"][0],
+                  "Missing tick-end batches")
+    peak = {}
+    for p, stage in zip(passes, stages, strict=True):
+        tick, ns, waits, wait_max, calls, total, largest, count, update = p
+        bench.require(all(type(v) is int and v >= 0 for v in p + stage)
+                      and len(stage) == 5 and stage[0] == count and sum(stage[1:]) == update
+                      and wait_max <= waits <= ns - update and count <= largest <= total <= calls * largest
+                      and (not limit or largest <= limit), "Invalid tick-end batch profile")
+        if ns > peak.get("ns", 0):
+            peak = dict(tick=tick, ns=ns, wait_ns=waits, longest_wait_ns=wait_max,
+                        batches=calls, accepted=total, slowest_update=stage)
+    return dict(passes=len(passes), max_batch=max((p[6] for p in passes), default=0),
+                over_2ms=sum(p[1] > 2_000_000 for p in passes),
+                over_3ms=sum(p[1] > 3_000_000 for p in passes), peak=peak)
+
+
+def return_stats(events, reference, *, strict=False, disk=False):
     """Compare only overlapping first decoration jobs common to both routes."""
     generated, decorated, counts = set(), {}, [0] * 6
     repeats = redecorated = 0
@@ -66,7 +87,7 @@ def return_stats(events, reference, *, strict=False):
                     if first is None:
                         first = ((x, z), key)
     if strict:
-        bench.require(not (inversions or repeats or redecorated) and decorated.keys() == reference.keys(),
+        bench.require(not (inversions or (repeats and not disk) or redecorated) and decorated.keys() == reference.keys(),
                       f"Fringe diverged: {inversions} inversions, {first=}, "
                       f"{len(reference.keys() ^ decorated.keys())} different centres, "
                       f"{repeats} repeat requests, {redecorated} repeat decorations")
@@ -181,10 +202,14 @@ def main():
                        help="Compare server and independent terrain owner with and without overload")
     pumps.add_argument("--outbound-of", type=Path,
                        help="Replay a return report to first arrival with a background owner")
-    parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both", "fringe", "drain"),
+    parser.add_argument("--return-mode", choices=("discard", "restore", "rank", "both", "fringe", "drain", "disk"),
                         default="discard", help="fringe holds departing jobs, drain also services the queue after simulation")
+    parser.add_argument("--batch", type=int, default=0,
+                        help="Maximum completions per tick-end update in drain or disk (0 is unlimited)")
     args = parser.parse_args()
-    if args.stress and args.return_mode in ("fringe", "drain"):
+    if args.batch < 0 or (args.batch and args.return_mode not in ("drain", "disk")):
+        parser.error("--batch requires drain or disk and a nonnegative limit")
+    if args.stress and args.return_mode in ("fringe", "drain", "disk"):
         parser.error("Use --pipeline for ordered departures. The --stress predictor moves the view directly.")
     if args.return_mode != "discard" and not (args.pipeline or args.stress):
         parser.error("Return experiments need --pipeline or --stress")
@@ -208,6 +233,7 @@ def main():
         args.ticks = outbound_ticks(prior["ticks_per_repeat"], args.period)
         args.workers = saved["workers"]
         args.return_mode = saved["return_mode"]
+        args.batch = view["batch_limit"]
         destinations.append((args.outbound_of.name, view["destination"], view["destination_columns"]))
     args.output.mkdir(parents=True, exist_ok=False)
     reference = None
@@ -233,7 +259,7 @@ def main():
                              scene="factory", population=6000, ticks=args.ticks, repeats=1,
                              convoy=True, indexed_hits=True, audit=args.audit, ordered=ordered,
                              serial_grid=ordered, serial_pushes=ordered, scheduler=mode,
-                             flight=period, pump=pump, stress=stress, return_mode=args.return_mode)
+                             flight=period, pump=pump, stress=stress, return_mode=args.return_mode, batch=args.batch)
         report = dict(meta, workers=args.workers, return_mode=args.return_mode, raw=raw)
         label = "control" if not period else pump if args.compare_pumps else "flight"
         path = args.output / f"{i}-{stress or label}.json"
@@ -248,6 +274,11 @@ def main():
             decoration_reference, stats["return"] = return_stats(
                 row["flight"]["return_trace"], decoration_reference)
             traces.append(row["flight"]["return_trace"])
+            stats["batch"] = drain_profile(row["flight"], args.batch)
+            if args.return_mode == "disk":
+                stats["disk_reads"] = row["flight"]["disk_reads"]
+                if not args.outbound_of and args.ticks >= 74 * args.period:
+                    bench.require(stats["disk_reads"] > 0, "No saved full column reloaded")
             (full, partial, full_bytes, partial_bytes), backlog, held = row["flight"]["return_stats"]
             stats.update(history_columns=[full, partial], sampled_bytes=full_bytes + partial_bytes,
                          max_pending_views=backlog, held_passes=held, drain=row["flight"]["drain_stats"])
@@ -257,9 +288,9 @@ def main():
                 stats.update(pipeline_stats(row["flight"], stress in ("background", "pipeline")))
         print(path.name, reference[0], stats, flush=True)
     check_destinations(destinations)
-    if args.return_mode in ("fringe", "drain"):
+    if args.return_mode in ("fringe", "drain", "disk"):
         for events in traces:
-            return_stats(events, decoration_reference, strict=True)
+            return_stats(events, decoration_reference, strict=True, disk=args.return_mode == "disk")
     bench.require(meta["resources"] == bench.resource_key(bench.lab.RESOURCES)
                   and meta["binary"] == bench.digest(exe), "Inputs changed during flight")
 

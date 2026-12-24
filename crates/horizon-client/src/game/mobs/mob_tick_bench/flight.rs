@@ -2,6 +2,8 @@
 //! with the fixed factory. Keep terrain out of the factory's AI inputs.
 use super::{BenchConfig, Game};
 use horizon_client::{
+    chunk::LevelShape,
+    save::{Persistent, SaveDir},
     streaming::Streaming,
     vanillagen::{TerrainResources, VanillaTerrain},
     world::World,
@@ -29,6 +31,10 @@ pub(super) struct Flight {
     turns: bool,
     drain: bool,
     drain_stats: [u64; 3],
+    batch_limit: usize,
+    passes: Vec<[u64; 9]>,
+    worst_stages: Vec<[u64; 5]>,
+    disk: Option<Arc<Persistent<VanillaTerrain>>>,
     lead: bool,
     pressure: bool,
     position: (i32, i32),
@@ -75,6 +81,11 @@ impl Flight {
             return Err("a between-tick pump requires a moving view".into());
         }
         let mut drain = false;
+        let mut disk = None;
+        let batch_limit = std::env::var("MOB_TICK_BENCH_BATCH")
+            .unwrap_or_else(|_| "0".into())
+            .parse::<usize>()
+            .map_err(|_| "invalid batch size")?;
         let mut terrain = if period == 0 {
             None
         } else {
@@ -89,23 +100,37 @@ impl Flight {
                 config.seed,
             )
             .map_err(|e| format!("flight generator: {e:?}"))?;
-            let mut stream = Streaming::new(
-                Arc::new(generator),
-                game.pack.context.clone(),
-                horizon_threads::jobs::pool().threads(),
-            );
+            let mode = std::env::var("MOB_TICK_BENCH_RETURN").unwrap_or_else(|_| "discard".into());
+            let threads = horizon_threads::jobs::pool().threads();
+            let generator = Arc::new(generator);
+            let mut stream = if turns && mode == "disk" {
+                let root = std::env::var_os("MOB_TICK_BENCH_DISK").ok_or("missing scratch save")?;
+                let root = std::path::PathBuf::from(root);
+                std::fs::create_dir(&root).map_err(|e| format!("fresh flight save: {e}"))?;
+                let persistent = Arc::new(Persistent {
+                    inner: generator,
+                    save: Arc::new(SaveDir::new(root, LevelShape::OVERWORLD)),
+                    registry: game.pack.assets.clone(),
+                    biomes: game.res.core.biomes.clone(),
+                });
+                disk = Some(persistent.clone());
+                Streaming::new(persistent, game.pack.context.clone(), threads)
+            } else {
+                Streaming::new(generator, game.pack.context.clone(), threads)
+            };
             if turns {
-                let mode =
-                    std::env::var("MOB_TICK_BENCH_RETURN").unwrap_or_else(|_| "discard".into());
                 let (restore, stable) = match mode.as_str() {
                     "discard" => (false, false),
                     "restore" => (true, false),
-                    "rank" => (false, true),
+                    "rank" | "disk" => (false, true),
                     "both" | "fringe" | "drain" => (true, true),
                     _ => return Err("unknown return experiment".into()),
                 };
-                drain = mode == "drain";
+                drain = mode == "drain" || mode == "disk";
                 stream.bench_return(restore, stable, drain || mode == "fringe");
+                if disk.is_some() {
+                    stream.bench_disk();
+                }
             }
             stream.mesh = false;
             stream.center = (0, 0);
@@ -144,6 +169,10 @@ impl Flight {
             turns,
             drain,
             drain_stats: [0; 3],
+            batch_limit,
+            passes: Vec::new(),
+            worst_stages: Vec::new(),
+            disk,
             lead,
             pressure,
             position: (0, 0),
@@ -223,23 +252,58 @@ impl Flight {
         {
             let begin = Instant::now();
             let limit = (begin + Duration::from_millis(2)).min(start + Duration::from_millis(49));
+            let mut waits = 0;
+            let mut worst_wait = 0;
+            let mut worst = [0; 5];
+            let mut largest = 0;
+            let mut batches = 0;
+            let mut accepted = 0;
             while Instant::now() < limit {
                 if !stream.has_done() {
                     if !stream.busy() {
                         break;
                     }
+                    let waiting = Instant::now();
                     stream.wait(
                         limit
                             .saturating_duration_since(Instant::now())
                             .min(Duration::from_micros(150)),
                     );
+                    let elapsed = waiting.elapsed().as_nanos() as u64;
+                    waits += elapsed;
+                    worst_wait = worst_wait.max(elapsed);
                     continue;
                 }
-                let removed = stream.bench_update(world);
+                let cap = if self.batch_limit == 0 {
+                    usize::MAX
+                } else {
+                    self.batch_limit
+                };
+                let (removed, profile) = stream.bench_batch(world, cap);
+                if profile[1..].iter().sum::<u64>() > worst[1..].iter().sum() {
+                    worst = profile;
+                }
+                largest = largest.max(profile[0]);
+                accepted += profile[0];
+                batches += 1;
                 self.samples.last_mut().unwrap().5 += removed;
                 self.drain_stats[0] += 1;
             }
             let ns = begin.elapsed().as_nanos() as u64;
+            if batches > 0 {
+                self.passes.push([
+                    tick as u64,
+                    ns,
+                    waits,
+                    worst_wait,
+                    batches,
+                    accepted,
+                    largest,
+                    worst[0],
+                    worst[1..].iter().sum(),
+                ]);
+                self.worst_stages.push(worst);
+            }
             self.drain_stats[1] += ns;
             self.drain_stats[2] = self.drain_stats[2].max(ns);
         }
@@ -326,6 +390,40 @@ impl Flight {
             }
             stream.wait(Duration::from_millis(2));
         }
+        if let Some(p) = &self.disk {
+            stream.save(world, true);
+            let chunks: Vec<_> = world
+                .chunks
+                .iter()
+                .filter(|&(&(cx, cz), _)| (cx - x).pow(2) + (cz - z).pow(2) <= RADIUS * RADIUS)
+                .map(|(_, c)| c.clone())
+                .collect();
+            p.save
+                .save(&chunks, p.registry.registry, &p.biomes)
+                .map_err(|e| format!("flight save: {e}"))?;
+            // A new reader cannot satisfy these reads from the writer's pending map.
+            let reader = SaveDir::new(p.save.root.clone(), LevelShape::OVERWORLD);
+            for c in chunks {
+                let (cx, cz) = (c.x, c.z);
+                let read = reader
+                    .load(cx, cz, p.registry.registry, &p.biomes)
+                    .ok_or_else(|| format!("missing saved column {cx},{cz}"))?;
+                if read.sections.len() != c.sections.len() {
+                    return Err(format!("height changed {cx},{cz}"));
+                }
+                for (i, (a, b)) in c.sections.iter().zip(&read.sections).enumerate() {
+                    if (0..4096).any(|j| a.get(j) != b.get(j)) {
+                        return Err(format!("blocks changed {cx},{cz}/{i}"));
+                    }
+                    if (0..64).any(|j| a.biomes.get(j) != b.biomes.get(j)) {
+                        return Err(format!("biomes changed {cx},{cz}/{i}"));
+                    }
+                    if (0..4096).any(|j| a.light.get(j) != b.light.get(j)) {
+                        return Err(format!("light changed {cx},{cz}/{i}"));
+                    }
+                }
+            }
+        }
         let mut hash = DefaultHasher::new();
         let mut ids = [0; 4096];
         for dx in -RADIUS..=RADIUS {
@@ -375,6 +473,7 @@ impl Flight {
         let mut columns = Vec::new();
         let destination = self.destination(&mut columns)?;
         let stats = self.terrain.as_ref().and_then(|t| t.0.bench_return_stats());
+        let disk_reads = self.terrain.as_ref().map(|t| t.0.bench_disk_reads());
         let trace = self
             .terrain
             .as_mut()
@@ -386,6 +485,7 @@ impl Flight {
             Pump::Guarded => "guarded",
         };
         Ok(json!({"ticks_per_chunk": self.period, "radius": RADIUS,
+            "disk_reads":disk_reads,"drain_passes":self.passes,"drain_stages":self.worst_stages,"batch_limit":self.batch_limit,
             "return_stats":stats,"drain_stats":self.drain_stats,"return_trace":trace, "destination_columns": columns, "coordinator": coordinator, "mailbox": mailbox,
             "mailbox_stages": ["proto","decorated","finished","light_view","lit","other"],
             "turns": self.turns, "pressure": self.pressure, "lead": self.lead,

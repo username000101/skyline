@@ -9,6 +9,10 @@ const REACH: u32 = 44;
 
 #[derive(Default)]
 pub(super) struct FlightReturn {
+    pub(super) batch: Option<usize>,
+    pub(super) accepted: usize,
+    pub(super) disk: bool,
+    pub(super) disk_reads: usize,
     pub(super) stable: bool,
     pub(super) restore: bool,
     pub(super) full: FxHashMap<Key, Arc<Chunk>>,
@@ -35,6 +39,52 @@ impl Streaming {
         }));
     }
 
+    pub fn bench_disk(&mut self) {
+        self.flight_return.as_mut().unwrap().disk = true;
+    }
+
+    pub fn bench_disk_reads(&self) -> usize {
+        self.flight_return.as_ref().map_or(0, |h| h.disk_reads)
+    }
+
+    // Only the optional end-of-tick pass is capped. Queue ages still include
+    // the time a result spends waiting for the next partial receipt.
+    pub fn bench_batch(&mut self, world: &mut World, cap: usize) -> (usize, [u64; 5]) {
+        use std::time::Instant;
+        let start = Instant::now();
+        self.flight_return.as_mut().unwrap().batch = Some(cap);
+        self.advance_view(world);
+        let ready = Instant::now();
+        let plan = self.plan_update(world);
+        let planned = Instant::now();
+        let (commit, protos) = self.prepare_commit(world, plan);
+        let prepared = Instant::now();
+        let (_, removed) = self.submit_commit(world, commit, protos);
+        let n = removed.len();
+        self.retire(removed);
+        let done = Instant::now();
+        let h = self.flight_return.as_mut().unwrap();
+        h.batch = None;
+        (
+            n,
+            [
+                h.accepted as u64,
+                (ready - start).as_nanos() as u64,
+                (planned - ready).as_nanos() as u64,
+                (prepared - planned).as_nanos() as u64,
+                (done - prepared).as_nanos() as u64,
+            ],
+        )
+    }
+
+    fn retire(&self, removed: Vec<Arc<Chunk>>) {
+        if self.flight_return.as_ref().is_some_and(|h| h.disk) {
+            for c in removed {
+                self.save_finished(Arc::unwrap_or_clone(c));
+            }
+        }
+    }
+
     pub fn bench_request(&mut self, next: Key) {
         if let Some(h) = self.flight_return.as_mut().filter(|h| h.ordered) {
             if h.route.back().copied().unwrap_or(self.center) != next {
@@ -58,7 +108,7 @@ impl Streaming {
             .map(|h| (h.peak, h.pending_peak, h.held))
     }
 
-    pub fn bench_update(&mut self, world: &mut World) -> usize {
+    fn advance_view(&mut self, world: &World) {
         if let Some(h) = self.flight_return.as_mut()
             && let Some(&next) = h.route.front()
         {
@@ -70,8 +120,14 @@ impl Streaming {
                 self.center = h.route.pop_front().unwrap();
             }
         }
+    }
+
+    pub fn bench_update(&mut self, world: &mut World) -> usize {
+        self.advance_view(world);
         let (_, removed) = self.update(world);
-        removed.len()
+        let count = removed.len();
+        self.retire(removed);
+        count
     }
 
     pub fn bench_return_trace(&mut self) -> Vec<[i32; 5]> {
